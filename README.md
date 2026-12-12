@@ -1,0 +1,2 @@
+# Manhwa-recap
+Automating manhwa
