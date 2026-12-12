@@ -45,7 +45,7 @@ def next_publish_time(hhmm: str) -> str | None:
 
 
 def upload_video(yt, video: Path, thumb: Path | None, meta: dict, ycfg: dict,
-                 playlist_id: str = "") -> str:
+                 playlist_id: str = "", publish_at: str | None = None) -> str:
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
 
@@ -61,7 +61,7 @@ def upload_video(yt, video: Path, thumb: Path | None, meta: dict, ycfg: dict,
     status = {"privacyStatus": ycfg.get("privacy", "public"),
               "selfDeclaredMadeForKids": bool(ycfg.get("made_for_kids", False)),
               "containsSyntheticMedia": bool(ycfg.get("synthetic_media", False))}
-    publish_at = next_publish_time(ycfg.get("publish_time", ""))
+    publish_at = publish_at or next_publish_time(ycfg.get("publish_time", ""))
     if publish_at:
         status["privacyStatus"] = "private"   # required by YouTube for scheduled videos
         status["publishAt"] = publish_at

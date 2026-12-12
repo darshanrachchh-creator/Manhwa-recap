@@ -81,12 +81,21 @@ youtube:
 
     {tags}
     {hashtags}
+  title_series_name: true        # append "| <series>" to titles when it fits (search traffic)
   description_footer: |
     All rights to the original work belong to its creators. Support the official release.
+
+shorts:
+  enabled: true                  # 3 vertical Shorts per episode (hook + 2 story moments)
+  per_episode: 3
+  upload: true                   # uploaded after the long video, one every every_hours
+  every_hours: 24
+  first_after_hours: 3
 
 series:
   - slug: my-series
     title: "My Series Title"
+    aliases: []                    # other names people search for (Korean title, novel title, abbreviation)
     playlist_id: ""
     # Long-form: one video covers a big run of chapters (the reference channel does 50-100 per video).
     manhwa_chapters_per_episode: 60

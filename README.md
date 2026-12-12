@@ -166,6 +166,17 @@ Worker API (all calls need `Authorization: Bearer $WORKER_TOKEN`):
 | `GET /series` | progress and uploaded links per series |
 | `GET /health` | liveness |
 
+## SEO and Shorts
+
+Every episode's `metadata.json` (what gets uploaded) has the series name added to the title when it
+fits, a description that opens with the series name and chapters, chapter timestamps, and tags
+built from the series name, `aliases` and character names. Each episode also gets 3 vertical
+Shorts in `ep_NNN/shorts/` (the hook plus two story moments, big captions above the Shorts UI),
+uploaded one a day after the long video with a link to it. Settings: `shorts:` in config.
+
+Which manhwa to start with, and the plan to reach monetisation before YouTube doubles the
+watch-hour requirement on 1 February 2027: `docs/channel-launch-plan.md`.
+
 ## Free script writing with Claude connectors (no API key)
 
 With `claude.mode: session` the pipeline downloads and slices the chapters, then stops with exit code

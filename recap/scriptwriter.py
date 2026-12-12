@@ -40,6 +40,9 @@ Voice and style:
   the power fantasy: highlight every humiliation, comeback, level-up and reveal.
 - Short, punchy sentences mixed with longer ones. Plain spoken English. No meta talk ("in this
   chapter", "the panel", "the author", "the webtoon"), no chapter numbers, no emojis, no headings.
+- Original commentary is what makes the channel more than a retelling: every minute or two, add a
+  short line of your own take (why a move is smart or dumb, what it sets up, how it compares to
+  usual genre tropes, what you would do). Keep it in the same voice, never "as an AI".
 - Use the novel text only to add depth (inner thoughts, lore, clearer explanations) for the events
   the panels show. Never run ahead of the panels. Always write in your own words; never copy
   sentences from the novel.
@@ -82,9 +85,10 @@ META_SCHEMA = {
         "thumbnail_label_left": {"type": "string"},
         "thumbnail_label_right": {"type": "string"},
         "thumbnail_text": {"type": "string"},
+        "shorts_titles": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["hook", "title", "tags", "thumbnail_chapter", "thumbnail_panel",
-                 "thumbnail_label_left", "thumbnail_label_right", "thumbnail_text"],
+                 "thumbnail_label_left", "thumbnail_label_right", "thumbnail_text", "shorts_titles"],
     "additionalProperties": False,
 }
 
@@ -204,11 +208,14 @@ class ScriptWriter:
             "that changes everything and the edge only he has, escalating to how nobody can explain what he "
             "becomes. Do not spoil the ending. End with exactly: 'To understand all this, let's go back to "
             "the beginning.'\n"
-            "- title: 70-100 characters, formula '[underdog setup], [twist/power] and [payoff]!' with 2-4 "
+            "- title: 45-65 characters before ' - Manhwa Recap' (the series name is added after it for "
+            "search, and YouTube cuts titles at about 70 characters), formula '[underdog setup], [twist/power] and [payoff]!' with 2-4 "
             "key words in CAPS and ending with ' - Manhwa Recap'. Examples of the style: 'He Was BETRAYED But "
             "Reincarnated With a PERFECT BODY To Get REVENGE! - Manhwa Recap', 'Everyone Thinks He's WEAK, "
             "But He Can LEVEL UP 50X FASTER Than Anyone Else! - Manhwa Recap'.\n"
-            "- tags: 15-25 search tags (genre, tropes, series name).\n"
+            "- tags: 15-25 search tags (genre, tropes, series name, main character names).\n"
+            "- shorts_titles: 3 scroll-stopping YouTube Shorts titles under 60 characters (the premise "
+            "hook, then two dramatic story moments), no hashtags.\n"
             "- thumbnail_chapter / thumbnail_panel: the candidate with the most striking character close-up.\n"
             "- thumbnail_label_left / thumbnail_label_right: 1-3 word CAPS labels with arrows, e.g. "
             "'F-RANK HUNTER' vs 'SS-RANK HUNTER', 'LEVEL 1' vs 'LEVEL 999'. Use empty right label if only one fits.\n"

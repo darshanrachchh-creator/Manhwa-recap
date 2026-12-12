@@ -158,6 +158,8 @@ def write_ass(lines: list[dict], pause: float, out: Path, vcfg: dict, words_per_
     W, H = int(vcfg.get("width", 1920)), int(vcfg.get("height", 1080))
     font = vcfg.get("subtitle_font", "Arial Black")
     size = int(vcfg.get("subtitle_size", 64))
+    margin_v = int(vcfg.get("subtitle_margin_v", 70))
+    colour = vcfg.get("subtitle_colour", "&H00FFFFFF")
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -166,7 +168,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,120,120,70,1
+Style: Default,{font},{size},{colour},&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,120,120,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

@@ -9,7 +9,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import render, scraper, slicer, tts
+from . import render, scraper, seo, shorts, slicer, tts
 from .config import load_state, root_path, save_state, series_paths
 from .media import probe_duration, require_ffmpeg
 from .thumbnail import make_thumbnail
@@ -113,7 +113,8 @@ def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
              "Each segment is 1-3 sentences that play over 1-3 panels.", "",
              "## script.json format", "", "```json",
              json.dumps({"meta": {"hook": "cold open, 120-160 words, ends with: To understand all this, let's go back to the beginning.",
-                                  "title": "[underdog] CAPS keywords ... - Manhwa Recap",
+                                  "title": "[underdog] CAPS keywords ..., under 60 characters, the series name is appended for search",
+                                  "shorts_titles": ["3 punchy Shorts titles under 60 characters: the hook, then two story moments"],
                                   "tags": ["series name", "manhwa recap", "..."],
                                   "thumbnail_chapter": plan["manhwa_chapters"][0], "thumbnail_panel": 1,
                                   "thumbnail_label_left": "BEFORE (2-3 CAPS words)",
@@ -245,7 +246,8 @@ def make_episode(cfg: dict, series: dict, dry_run: bool = False, episode: int | 
     montage = [thumb_panel] + allp[len(allp) // 12::max(1, len(allp) // 12)][:11]
     lines = [{"text": meta["hook"], "panels": montage}]
     for s in script["segments"]:
-        lines.append({"text": s["narration"], "panels": [panels[s["chapter"]][p - 1] for p in s["panels"]]})
+        lines.append({"text": s["narration"], "chapter": s["chapter"],
+                      "panels": [panels[s["chapter"]][p - 1] for p in s["panels"]]})
     wavs = [ep_dir / "audio" / f"line_{i:04d}.wav" for i in range(len(lines))]
     from concurrent.futures import ThreadPoolExecutor
     workers = int(tcfg.get("parallel", 4))
@@ -276,7 +278,19 @@ def make_episode(cfg: dict, series: dict, dry_run: bool = False, episode: int | 
     _log("6/6 thumbnail")
     thumb = ep_dir / "thumbnail.jpg"
     make_thumbnail(thumb_panel, meta, thumb, cfg.get("thumbnail", {}), root_path(cfg, "assets/fonts"))
-    (ep_dir / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+    # search optimisation: series name in title/description/tags, chapter timestamps
+    ycfg = cfg.get("youtube", {})
+    upload_meta = {**meta,
+                   "title": seo.seo_title(meta["title"], series, ycfg),
+                   "tags": seo.seo_tags(meta.get("tags", []), series, ycfg),
+                   "description": seo.seo_description(series, plan, meta, meta.get("description", ""),
+                                                      seo.chapter_timestamps(lines))}
+    (ep_dir / "metadata.json").write_text(json.dumps(upload_meta, indent=2, ensure_ascii=False))
+    if not dry_run and cfg.get("shorts", {}).get("enabled", True):
+        _log("   shorts")
+        made = shorts.make_shorts(ep_dir, lines, wavs, upload_meta, series, cfg,
+                                  root_path(cfg, "assets/music"), root_path(cfg, "assets/fonts"))
+        _log(f"    {len(made)} shorts")
 
     # advance the series only once the episode is fully built
     if not dry_run:
@@ -315,3 +329,27 @@ def upload_pending(cfg: dict, series: dict) -> None:
                            series.get("playlist_id", ""))
         state["episodes"][k].update(status="uploaded", video_id=vid)
         save_state(paths, state)
+        upload_shorts(yt, cfg, ep_dir, vid)
+
+
+def upload_shorts(yt, cfg: dict, ep_dir: Path, long_id: str) -> None:
+    """One Short a day (shorts.every_hours), each pointing at the full episode."""
+    import datetime as dt
+    from .uploader import upload_video
+    scfg, ycfg = cfg.get("shorts", {}), cfg.get("youtube", {})
+    if not scfg.get("upload", True):
+        return
+    every = float(scfg.get("every_hours", 24))
+    base = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=float(scfg.get("first_after_hours", 3)))
+    for k, d in enumerate(sorted((ep_dir / "shorts").glob("short_*"))):
+        mf = d / "metadata.json"
+        info = json.loads(mf.read_text())
+        if info.get("video_id") or not (d / "video.mp4").exists():
+            continue
+        info["description"] = info["description"].replace(
+            "Full story on the channel:", f"Full recap: https://youtu.be/{long_id}\n")
+        when = (base + dt.timedelta(hours=every * k)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _log(f"  short {d.name} scheduled {when}")
+        info["video_id"] = upload_video(yt, d / "video.mp4", None, info, {**ycfg, "description_footer": ""},
+                                        publish_at=when)
+        mf.write_text(json.dumps(info, indent=2, ensure_ascii=False))
