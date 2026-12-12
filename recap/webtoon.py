@@ -69,9 +69,15 @@ def list_url_of(link_or_name: str) -> str:
         parts = [p for p in u.path.split("/") if p]          # en / genre / name / (list|episode-x/viewer)
         return f"{BASE}/{parts[0]}/{parts[1]}/{parts[2]}/list?title_no={no}"
     hits = search(s)
-    if not hits:
-        raise SystemExit(f"No WEBTOON series found for '{s}'")
-    return hits[0]["list_url"]
+    # the site's search always returns something; only accept a real title match
+    from rapidfuzz import fuzz
+    scored = sorted(((fuzz.token_set_ratio(s.lower(), h["title"].lower()), h) for h in hits),
+                    key=lambda t: -t[0])
+    if not scored or scored[0][0] < 85:
+        near = ", ".join(h["title"] for _, h in scored[:4]) or "nothing"
+        raise SystemExit(f"'{s}' is not on the English WEBTOON site (closest: {near}). "
+                         f"Paste the series link instead, or use manhwa.source: local.")
+    return scored[0][1]["list_url"]
 
 
 def series_info(list_url: str) -> dict:
