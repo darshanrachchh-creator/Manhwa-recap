@@ -8,6 +8,8 @@ engine: elevenlabs  paid, most natural; needs ELEVENLABS_API_KEY and tts.elevenl
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import subprocess
 import threading
@@ -121,7 +123,11 @@ def _elevenlabs(text: str, cfg: dict, out: Path) -> None:
 
 def synth_line(text: str, out_wav: Path, cfg: dict, dry_run: bool = False) -> float:
     """Mono 48 kHz WAV for one narration line (plus trailing pause). Returns seconds."""
-    if out_wav.exists() and out_wav.stat().st_size > 1000:
+    # the cache is keyed by the words and voice settings, so an edited line is re-read
+    key = hashlib.sha1(json.dumps([text, {k: v for k, v in sorted(cfg.items()) if k != "parallel"}],
+                                  default=str).encode()).hexdigest()
+    stamp = out_wav.with_suffix(".key")
+    if out_wav.exists() and out_wav.stat().st_size > 1000 and stamp.exists() and stamp.read_text() == key:
         return probe_duration(out_wav)
     pause = float(cfg.get("pause_between_lines", 0.15))
     if text.rstrip().endswith(("?", "!", "...", "…")):
@@ -160,6 +166,8 @@ def synth_line(text: str, out_wav: Path, cfg: dict, dry_run: bool = False) -> fl
     tmp.rename(out_wav)
     if mp3:
         mp3.unlink(missing_ok=True)
+    if not dry_run:
+        stamp.write_text(key)
     return probe_duration(out_wav)
 
 

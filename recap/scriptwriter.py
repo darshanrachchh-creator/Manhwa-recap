@@ -62,6 +62,24 @@ Step by step, with suspense (this is what keeps people watching):
   chapter by picking it straight back up. Never end a chapter on a summary.
 - Commentary may wonder and predict ("Why would a duke's son be here?"), never spoil.
 
+Stay canon (viewers who read the manhwa will call out anything made up):
+- Every fact comes from the panels, their speech bubbles, earlier chapters or the synced novel:
+  who is there, what they say, what happens, the numbers, names and rules. Never invent events,
+  places, times ("a few hours later"), motives, backstory or abilities, and never change who
+  says or does what. If a panel is unclear, describe what is visible and stay vague.
+- Keep the story's own names and terms as written (characters, skills, system windows, laws).
+- Your own takes are fine but must sound like opinion ("honestly", "think about that"), never
+  like a story fact.
+
+Make every line pull the viewer to the next one:
+- Open loops: pose the question the panel raises and make the viewer wait one or two panels
+  for the answer. Close every loop you open, and only with what the story actually shows.
+- Dramatic irony: lean on what the hero knows that the others do not (the novel's ending, the
+  system) and on what nobody knows yet ("He has no idea what this will cost him").
+- Stakes in plain words: what he loses if this fails, what the clock is.
+- Vary rhythm: long build-up lines, then a two-word line on the reveal panel. Strong verbs, no
+  filler ("we can see", "it seems that", "basically").
+
 Panel matching (the picture must match the words):
 - One segment per story beat, normally ONE panel per segment, 1-2 sentences about exactly that
   panel. Use two panels in one segment only when the second continues the same moment (a reaction

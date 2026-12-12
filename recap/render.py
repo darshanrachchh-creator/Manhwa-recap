@@ -7,6 +7,8 @@ optional background music are mixed in, and subtitles are burned on top.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import random
@@ -106,7 +108,11 @@ def _fg_filter(pw: int, ph: int, W: int, H: int, D: float, variant: int,
 
 
 def render_clip(panel: Path, frames: int, out: Path, vcfg: dict, variant: int) -> None:
-    if out.exists() and out.stat().st_size > 1000:
+    # reuse a clip only if it was made from the same panel, length and look
+    key = hashlib.sha1(json.dumps([str(panel), frames, variant, vcfg], sort_keys=True,
+                                  default=str).encode()).hexdigest()
+    stamp = out.with_suffix(".key")
+    if out.exists() and out.stat().st_size > 1000 and stamp.exists() and stamp.read_text() == key:
         return
     W, H, fps = int(vcfg.get("width", 1920)), int(vcfg.get("height", 1080)), int(vcfg.get("fps", 30))
     bg = out.with_suffix(".bg.jpg")
@@ -125,6 +131,7 @@ def render_clip(panel: Path, frames: int, out: Path, vcfg: dict, variant: int) -
                     "-r", str(fps), "-pix_fmt", "yuv420p", str(tmp)], check=True)
     tmp.rename(out)
     bg.unlink(missing_ok=True)
+    stamp.write_text(key)
 
 
 def render_clips(shots: list[dict], clip_dir: Path, vcfg: dict) -> list[Path]:
