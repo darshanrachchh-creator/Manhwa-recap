@@ -36,6 +36,16 @@ def _pick_runs(lines: list[dict], n: int, lo: float = 35, hi: float = 55) -> lis
     return runs
 
 
+def _run_from(lines: list[dict], start: int, lo: float = 35, hi: float = 55) -> list[int]:
+    run, t = [], 0.0
+    for i in range(start, len(lines)):
+        if t + lines[i]["duration"] > hi and t >= lo:
+            break
+        run.append(i)
+        t += lines[i]["duration"]
+    return run
+
+
 def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, series: dict,
                 cfg: dict, music_dir: Path, fonts_dir: Path) -> list[Path]:
     scfg = cfg.get("shorts", {})
@@ -54,7 +64,14 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
     runs = []
     if lines and lines[0]["duration"] <= 59:
         runs.append([0])
-    runs += _pick_runs(lines, int(scfg.get("per_episode", 3)) - len(runs))
+    want = int(scfg.get("per_episode", 3)) - len(runs)
+    picked = []   # scenes chosen by the script writer: meta.shorts = [{"title", "segment"}] (0-based segment)
+    for sh in (meta.get("shorts") or [])[:want]:
+        start = int(sh.get("segment", -1)) + 1          # lines[0] is the cold open
+        if 1 <= start < len(lines):
+            picked.append((_run_from(lines, start), sh.get("title", "")))
+    runs += [r for r, _ in picked] + _pick_runs(lines, want - len(picked))
+    chosen_titles = {tuple(r): t for r, t in picked}
     made = []
     name = series.get("short_title") or series.get("title", "")
     for k, run in enumerate(runs, 1):
@@ -73,8 +90,10 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
             shutil.rmtree(d / "clips", ignore_errors=True)
         first = lines[run[0]]["text"].split(". ")[0].strip().rstrip(".")
         given = list(meta.get("shorts_titles") or [])
-        if k - 1 < len(given) and given[k - 1]:
-            first = given[k - 1]
+        if run == [0] and given and given[0]:
+            first = given[0]                              # hook title
+        elif chosen_titles.get(tuple(run)):
+            first = chosen_titles[tuple(run)]             # title written for this exact scene
         title = (first if len(first) <= 70 else first[:67].rsplit(" ", 1)[0] + "...")
         info = {"title": f"{title} #manhwa #shorts"[:100],
                 "description": f"{name} manhwa recap. Full story on the channel: {meta.get('title', '')}\n\n"
