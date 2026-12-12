@@ -188,6 +188,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 # ---------------------------------------------------------------- final mix
+# Broadcast-style voice chain: cut rumble, a little chest warmth, presence for clarity,
+# tame harsh "s" sounds, then even out the level so quiet words are not lost.
+VOICE_MASTER = ("highpass=f=70,"
+                "equalizer=f=180:t=q:w=1:g=2,"
+                "equalizer=f=3200:t=q:w=1.2:g=2.5,"
+                "equalizer=f=7000:t=q:w=2:g=-2,"
+                "deesser=i=0.4,"
+                "acompressor=threshold=0.1:ratio=3:attack=8:release=120:makeup=1.6,")
 def final_render(ep_dir: Path, clips: list[Path], narration: Path, out: Path,
                  vcfg: dict, music_dir: Path, fonts_dir: Path) -> None:
     from . import fx
@@ -228,19 +236,25 @@ def final_render(ep_dir: Path, clips: list[Path], narration: Path, out: Path,
         graph.append(f"{src}{opt}[v]")
         vlabel = "[v]"
 
-    # 3) narration + optional background music
-    tracks = sorted(p for p in music_dir.glob("*") if p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg", ".flac"))
-    vol = float(vcfg.get("music_volume", 0.1))
-    # narration levelled to YouTube loudness (-14 LUFS, peaks under -1.5 dB), then the music bed under it
+    # 3) narration: voice mastering, then levelled to YouTube loudness (-14 LUFS, peaks
+    #    under -1.5 dB); the music bed ducks under the voice and swells in the pauses
+    from . import music
+    tracks = music.pick_tracks(music_dir, vcfg)
+    vol = float(vcfg.get("music_volume", 0.6))
     lufs = float(vcfg.get("loudness_lufs", -14))
-    graph.append(f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+    master = VOICE_MASTER if vcfg.get("voice_master", True) else ""
+    graph.append(f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,{master}"
                  f"loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample=48000[n]")
     if tracks and vol > 0:
         cmd += ["-stream_loop", "-1", "-i", str(random.choice(tracks).resolve())]
         m = n_inputs
         n_inputs += 1
-        graph.append(f"[{m}:a]volume={vol},aformat=sample_rates=48000:channel_layouts=stereo[m];"
-                     f"[n][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
+        graph.append(f"[n]asplit=2[nv][sc];"
+                     f"[{m}:a]volume={vol},aformat=sample_rates=48000:channel_layouts=stereo,"
+                     f"afade=t=in:d=3[m];"
+                     f"[m][sc]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=900:makeup=1[md];"
+                     f"[nv][md]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+                     f"alimiter=limit=0.89:level=false[a]")
         alabel = "[a]"
     else:
         alabel = "[n]"

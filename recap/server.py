@@ -7,7 +7,7 @@ subprocess with its own log file, so a crash never takes the API down.
   GET  /series                    progress of every series (state.json)
   POST /jobs   {"command": "run" | "make" | "upload", "series": "slug" | null, "dry_run": false}
   GET  /jobs                      recent jobs
-  GET  /jobs/{id}                 status: queued | running | succeeded | failed, plus log tail and results
+  GET  /jobs/{id}                 status: queued | running | succeeded | needs_script | failed, plus log tail and results
 
 Set WORKER_TOKEN to require "Authorization: Bearer <token>" on every call.
 Run:  uvicorn recap.server:app --host 0.0.0.0 --port 8000
@@ -97,7 +97,7 @@ def _worker() -> None:
         _save(job)
         with open(log, "w") as fh:
             rc = subprocess.run(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT).returncode
-        job.update(status="succeeded" if rc == 0 else "failed", returncode=rc, finished=time.time())
+        job.update(status={0: "succeeded", 3: "needs_script"}.get(rc, "failed"), returncode=rc, finished=time.time())
         try:
             job["series_status"] = _series_status()
         except Exception as e:  # noqa: BLE001

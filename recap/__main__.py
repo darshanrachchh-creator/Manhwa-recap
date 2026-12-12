@@ -36,17 +36,28 @@ def main() -> None:
         print("Authorized for channel:", ch["items"][0]["snippet"]["title"] if ch.get("items") else "(none)")
         return
 
-    from .pipeline import make_episode, upload_pending
+    from .pipeline import ScriptNeeded, make_episode, upload_pending
     if a.cmd == "make":
-        make_episode(cfg, get_series(cfg, a.series), dry_run=a.dry_run, episode=a.episode)
+        try:
+            make_episode(cfg, get_series(cfg, a.series), dry_run=a.dry_run, episode=a.episode)
+        except ScriptNeeded as e:
+            print(e.code)
+            raise SystemExit(3)
     elif a.cmd == "upload":
         upload_pending(cfg, get_series(cfg, a.series))
     elif a.cmd == "run":
         targets = [get_series(cfg, a.series)] if a.series else cfg["series"]
+        waiting = []
         for s in targets:
-            make_episode(cfg, s)
+            try:
+                make_episode(cfg, s)
+            except ScriptNeeded as e:
+                print(e.code)
+                waiting.append(s["slug"])
             if cfg.get("youtube", {}).get("enabled", True):
                 upload_pending(cfg, s)
+        if waiting:
+            raise SystemExit(3)
     elif a.cmd == "status":
         targets = [get_series(cfg, a.series)] if a.series else cfg["series"]
         for s in targets:

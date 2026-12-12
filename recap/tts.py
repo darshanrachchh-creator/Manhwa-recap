@@ -53,13 +53,53 @@ def _kokoro_engine(cfg: dict):
     return _kokoro
 
 
+def _kokoro_voice(k, spec: str):
+    """'am_michael' or a blend such as 'am_michael*0.6 + am_fenrir*0.4'."""
+    if "+" not in spec and "*" not in spec:
+        return spec
+    style, total = None, 0.0
+    for part in spec.split("+"):
+        name, _, w = part.strip().partition("*")
+        w = float(w or 1)
+        v = k.get_voice_style(name.strip()) * w
+        style = v if style is None else style + v
+        total += w
+    return style / total
+
+
 def _kokoro_tts(text: str, cfg: dict, out: Path) -> None:
     import soundfile as sf
     with _kokoro_lock:   # one synthesis at a time; onnxruntime already uses every core
         k = _kokoro_engine(cfg)
-        audio, sr = k.create(text, voice=cfg.get("kokoro_voice", "am_michael"),
-                             speed=float(cfg.get("kokoro_speed", 1.2)), lang=cfg.get("kokoro_lang", "en-us"))
+        audio, sr = k.create(text, voice=_kokoro_voice(k, cfg.get("kokoro_voice", "am_michael")),
+                             speed=float(cfg.get("kokoro_speed", 1.2)), lang=cfg.get("kokoro_lang", "en-us"),
+                             sentence_pause=float(cfg.get("sentence_pause", 0.3)),
+                             clause_pause=float(cfg.get("clause_pause", 0.12)))
     sf.write(str(out), audio, sr)
+
+
+# ---------------------------------------------------------------- text clean-up
+_ABBR = {"Mr.": "Mister", "Mrs.": "Missus", "Dr.": "Doctor", "St.": "Saint", "vs.": "versus",
+         "etc.": "et cetera", "e.g.": "for example", "i.e.": "that is", "&": " and ", "%": " percent",
+         "MC": "M.C.", "OP": "overpowered"}
+
+
+def normalize_text(text: str, cfg: dict) -> str:
+    """Make a line easier to read aloud: abbreviations, numbers, names from tts.pronunciations."""
+    import re
+    t = " ".join(text.split())
+    for a, b in {**_ABBR, **(cfg.get("pronunciations") or {})}.items():
+        if re.match(r"^\w+$", a):
+            t = re.sub(rf"\b{re.escape(a)}\b", b, t)
+        else:
+            t = t.replace(a, b)
+    t = re.sub(r"(?<=\d),(?=\d{3})", "", t)                 # 3,000 -> 3000
+    t = re.sub(r"\b(\d+)(st|nd|rd|th)\b", r"\1\2", t)
+    t = re.sub(r"\s*(\.\.\.|…)\s*", "... ", t)               # ellipsis = dramatic pause
+    t = re.sub(r"\s+[-–—]+\s+", ", ", t)                      # dashes read as a short pause
+    # ALL-CAPS words (not acronyms of 1-3 letters) are spoken as words, not spelled out
+    t = re.sub(r"\b[A-Z]{4,}\b", lambda m: m.group(0).capitalize(), t)
+    return t.strip()
 
 
 def _elevenlabs(text: str, cfg: dict, out: Path) -> None:
@@ -84,6 +124,8 @@ def synth_line(text: str, out_wav: Path, cfg: dict, dry_run: bool = False) -> fl
     if out_wav.exists() and out_wav.stat().st_size > 1000:
         return probe_duration(out_wav)
     pause = float(cfg.get("pause_between_lines", 0.15))
+    if text.rstrip().endswith(("?", "!", "...", "…")):
+        pause += float(cfg.get("dramatic_pause", 0.2))   # let questions and reveals land
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     if dry_run:
         secs = max(1.5, len(text.split()) / 3.4)   # ~200 wpm
@@ -92,6 +134,7 @@ def synth_line(text: str, out_wav: Path, cfg: dict, dry_run: bool = False) -> fl
     else:
         mp3 = out_wav.with_suffix(".mp3")
         engine = cfg.get("engine", "edge")
+        text = normalize_text(text, cfg)
         for attempt in range(5):
             try:
                 if engine == "elevenlabs":

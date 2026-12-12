@@ -109,23 +109,23 @@
             {
               "id": "0c40cf0e-5b03-4f32-bfa0-06b2ad1cbc08",
               "leftValue": "={{ $json.status }}",
-              "rightValue": "succeeded",
+              "rightValue": "running",
               "operator": {
                 "type": "string",
-                "operation": "equals"
+                "operation": "notEquals"
               }
             },
             {
               "id": "41ea52bf-41df-42c4-b8e1-0d8fdb3ea2a2",
               "leftValue": "={{ $json.status }}",
-              "rightValue": "failed",
+              "rightValue": "queued",
               "operator": {
                 "type": "string",
-                "operation": "equals"
+                "operation": "notEquals"
               }
             }
           ],
-          "combinator": "or"
+          "combinator": "and"
         },
         "options": {}
       },
@@ -176,7 +176,7 @@
         "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ content: '✅ New manhwa recap ready\\n' + $json.series_status.map(s => s.episodes.slice(-1).map(e => '**' + s.title + '** ep ' + e.episode + ' (ch ' + e.chapters.join('-') + '): ' + (e.title || '') + '\\n' + (e.url || e.video_path)).join('\\n')).join('\\n') }) }}",
+        "jsonBody": "={{ JSON.stringify({ content: '\u2705 New manhwa recap ready\\n' + $json.series_status.map(s => s.episodes.slice(-1).map(e => '**' + s.title + '** ep ' + e.episode + ' (ch ' + e.chapters.join('-') + '): ' + (e.title || '') + '\\n' + (e.url || e.video_path)).join('\\n')).join('\\n') }) }}",
         "options": {}
       },
       "id": "6e52a646-4c69-407d-9558-68b06af55a02",
@@ -194,7 +194,7 @@
         "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ content: '❌ Manhwa recap job failed. Last log lines:\\n```' + ($json.log_tail || '').slice(-1700) + '```' }) }}",
+        "jsonBody": "={{ JSON.stringify({ content: '\u274c Manhwa recap job failed. Last log lines:\\n```' + ($json.log_tail || '').slice(-1700) + '```' }) }}",
         "options": {}
       },
       "id": "f7029213-6c13-4db2-8d53-fd970f5b603b",
@@ -202,8 +202,58 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
+        1680,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "450592e0-8e4a-460d-be23-54c827a4c447",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "needs_script",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "983f4060-2763-47c9-8003-36f1e0f2ed5a",
+      "name": "Needs script?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
         1440,
-        120
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: '\u270d\ufe0f Chapters downloaded, waiting for a Claude session to write the script.\\n' + ($json.log_tail || '').split('\\n').filter(l => l.startsWith('SCRIPT NEEDED')).join('\\n') }) }}",
+        "options": {}
+      },
+      "id": "173eb7aa-0e73-4c04-a58a-68c238fcc804",
+      "name": "Notify: script needed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        80
       ]
     }
   ],
@@ -286,6 +336,24 @@
         [
           {
             "node": "Notify: done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs script?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs script?": {
+      "main": [
+        [
+          {
+            "node": "Notify: script needed",
             "type": "main",
             "index": 0
           }

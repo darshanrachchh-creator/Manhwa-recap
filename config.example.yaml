@@ -9,6 +9,8 @@ workspace: workspace
 style: channel
 
 claude:
+  mode: api                      # api: ANTHROPIC_API_KEY writes scripts | session: a Claude session (your Claude plan,
+                                 #   no API key) writes them, see "Free script writing" in the README
   model: claude-opus-5-5         # claude-sonnet-5-5 costs about half
   effort: medium
   use_vision: true               # Claude looks at every panel (best panel/narration sync)
@@ -24,7 +26,14 @@ tts:
   pause_between_lines: 0.15
   parallel: 4                    # voice lines generated at the same time
   kokoro_voice: am_michael       # male: am_michael, am_fenrir, am_puck, am_onyx, bm_george, bm_lewis
+                                 # or a blend of voices: "am_michael*0.6 + am_fenrir*0.4"
   kokoro_speed: 1.2
+  sentence_pause: 0.3            # kokoro: silence between sentences inside one line
+  clause_pause: 0.12             # kokoro: silence at commas
+  dramatic_pause: 0.2            # extra silence after lines ending in ? ! or ...
+  pronunciations:                # fix names the voice gets wrong (any engine)
+    # Lloyd: Loyd
+    # Frontera: Fron-tera
   elevenlabs_voice_id: ""        # from your ElevenLabs voice library
   elevenlabs_model: eleven_multilingual_v2
   elevenlabs_speed: 1.1
@@ -34,7 +43,11 @@ video:
   height: 1080
   fps: 30
   min_seconds_per_panel: 1.8
-  music_volume: 0.08             # quiet music bed under the voice (tracks from assets/music/)
+  music: auto                    # auto: your tracks from assets/music/, or a generated royalty-free ambient bed
+                                 # when that folder is empty | off
+  music_mood: dark               # generated bed: dark | epic | hopeful
+  music_volume: 0.6              # the music ducks under the voice automatically and swells in the pauses
+  voice_master: true             # broadcast voice chain: EQ, de-esser, compressor
   outro_seconds: 0
   # Everything below is already set by the style preset; uncomment to override.
   # background: stretch          # stretch | cover

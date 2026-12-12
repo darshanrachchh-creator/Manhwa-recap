@@ -96,10 +96,78 @@ def build_description(series: dict, plan: dict, meta: dict, ycfg: dict) -> str:
                       last=plan["manhwa_chapters"][-1], tags=tags, hashtags=hashtags).strip()
 
 
+class ScriptNeeded(SystemExit):
+    """claude.mode: session — the script is written by a Claude session, not the API."""
+
+
+def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
+    """Instructions + panel list for a Claude session (scheduled task or chat) to write script.json."""
+    from .scriptwriter import SYSTEM
+    wpc = int(cfg.get("claude", {}).get("words_per_chapter", 1200))
+    lines = [f"# Script brief: {series.get('title', series['slug'])}, episode {plan['episode']}", "",
+             "You are writing the narration for this episode. Look at every panel image listed below, in order,",
+             "then write `script.json` in this folder. When it is saved, run the command at the bottom.", "",
+             "## Style", "", SYSTEM.strip(), "",
+             "## Length", "",
+             f"About {wpc} words per chapter. Every panel should appear in some segment's `panels`, in story order.",
+             "Each segment is 1-3 sentences that play over 1-3 panels.", "",
+             "## script.json format", "", "```json",
+             json.dumps({"meta": {"hook": "cold open, 120-160 words, ends with: To understand all this, let's go back to the beginning.",
+                                  "title": "[underdog] CAPS keywords ... - Manhwa Recap",
+                                  "tags": ["series name", "manhwa recap", "..."],
+                                  "thumbnail_chapter": plan["manhwa_chapters"][0], "thumbnail_panel": 1,
+                                  "thumbnail_label_left": "BEFORE (2-3 CAPS words)",
+                                  "thumbnail_label_right": "AFTER (2-3 CAPS words)", "thumbnail_text": ""},
+                         "summary": "a few sentences: the story so far, for the next episode",
+                         "segments": [{"chapter": plan["manhwa_chapters"][0], "narration": "...", "panels": [1, 2]}]},
+                        indent=2), "```", "",
+             "`panels` numbers are 1-based within that chapter.", "", "## Panels", ""]
+    for ch in plan["manhwa_chapters"]:
+        lines.append(f"### Chapter {ch} ({len(panels[ch])} panels)")
+        lines += [f"{i}. {pp.resolve()}" for i, pp in enumerate(panels[ch], 1)]
+        lines.append("")
+    cmd = f"python -m recap make --series {series['slug']} --episode {plan['episode']}"
+    lines += ["## When script.json is saved", "", f"    {cmd}", ""]
+    out = ep_dir / "SCRIPT_BRIEF.md"
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out
+
+
+def check_script(script: dict, panels: dict) -> dict:
+    """Validate a hand- or session-written script and repair what is safe to repair."""
+    meta = script.get("meta") or {}
+    for k in ("hook", "title", "thumbnail_chapter", "thumbnail_panel"):
+        if k not in meta:
+            raise SystemExit(f"script.json: meta.{k} is missing")
+    segs = []
+    for s in script.get("segments", []):
+        ch = s.get("chapter")
+        if ch not in panels or not str(s.get("narration", "")).strip():
+            continue
+        s["panels"] = [p for p in s.get("panels", []) if isinstance(p, int) and 1 <= p <= len(panels[ch])] or [1]
+        segs.append(s)
+    if not segs:
+        raise SystemExit("script.json has no usable segments")
+    script["segments"] = segs
+    meta.setdefault("tags", [])
+    meta.setdefault("thumbnail_label_left", "")
+    meta.setdefault("thumbnail_label_right", "")
+    meta.setdefault("thumbnail_text", "")
+    return script
+
+
 def write_script(cfg, series, paths, plan, panels, ep_dir: Path, dry_run: bool) -> dict:
     script_file = ep_dir / "script.json"
     if script_file.exists():
-        return json.loads(script_file.read_text())
+        script = check_script(json.loads(script_file.read_text(encoding="utf-8")), panels)
+        if "description" not in script["meta"]:
+            script["meta"]["description"] = build_description(series, plan, script["meta"], cfg.get("youtube", {}))
+            script_file.write_text(json.dumps(script, indent=2, ensure_ascii=False), encoding="utf-8")
+        return script
+    if not dry_run and cfg.get("claude", {}).get("mode", "api") == "session":
+        brief = write_brief(cfg, series, plan, panels, ep_dir)
+        raise ScriptNeeded(f"SCRIPT NEEDED: a Claude session should follow {brief} and write {script_file}, "
+                           f"then run: python -m recap make --series {series['slug']} --episode {plan['episode']}")
     from .scriptwriter import ScriptWriter, offline_chapter_script
 
     slices = novel_slices(plan)

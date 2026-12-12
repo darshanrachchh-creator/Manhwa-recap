@@ -96,8 +96,10 @@ Working example (official WEBTOON, tested):
 `source: local` instead of `web` reads your own files: `workspace/<slug>/raw/manhwa/ch_0001/*.jpg`
 and `workspace/<slug>/raw/novel/ch_0001.txt`.
 
-Put royalty-free music in `assets/music/` (one track is looped quietly under the voice) and a heavy
-font such as Anton or Bebas Neue in `assets/fonts/` for thumbnails.
+Music: with `assets/music/` empty, a royalty-free ambient bed (2-minute seamless loop, `music_mood:
+dark | epic | hopeful`) is generated once, so there is nothing to license. Put your own tracks in
+`assets/music/` to use those instead. Either way the music ducks under the voice and swells in the
+pauses. Put a heavy font such as Anton or Bebas Neue in `assets/fonts/` for thumbnails.
 
 ## Voices
 
@@ -107,7 +109,18 @@ font such as Anton or Bebas Neue in `assets/fonts/` for thumbnails.
 | `kokoro` | free | Open-source neural voice, fully offline, about 4x faster than real time on a CPU. Downloads ~350 MB of model files once. `kokoro_voice: am_michael` |
 | `elevenlabs` | paid | Most natural. `ELEVENLABS_API_KEY` in `.env`, `elevenlabs_voice_id` in config |
 
-The final mix is levelled to -14 LUFS (YouTube's loudness target).
+Free ways to make the narration sound better, all in `tts:`:
+
+- **Blend voices** (kokoro): `kokoro_voice: "am_michael*0.6 + am_fenrir*0.4"` makes a voice nobody else
+  has. `samples/voice_comparison.zip` has the same hook read by 7 options.
+- **Pacing**: `sentence_pause`, `clause_pause`, and `dramatic_pause` after lines ending in `?`, `!` or `...`.
+- **Pronunciation**: `pronunciations: {Lloyd: Loyd}` for names the voice gets wrong. Abbreviations
+  (Mr., vs., %), digit separators and ALL-CAPS words are cleaned up before speaking.
+- **Voice mastering** (`video.voice_master: true`): a broadcast chain of EQ (warmth plus presence),
+  de-esser and compressor, then the mix is levelled to -14 LUFS (YouTube's loudness target).
+
+ElevenLabs is the step up when you want it. The free plan (10,000 characters a month) covers about
+nine minutes, less than one chapter, so it suits trying voices rather than whole episodes.
 
 ## YouTube setup (one time)
 
@@ -148,10 +161,24 @@ Worker API (all calls need `Authorization: Bearer $WORKER_TOKEN`):
 | Call | |
 |---|---|
 | `POST /jobs` `{"command": "run" \| "make" \| "upload", "series": "slug" \| null, "dry_run": false}` | queue a job |
-| `GET /jobs/{id}` | `queued` / `running` / `succeeded` / `failed`, log tail, episode list |
+| `GET /jobs/{id}` | `queued` / `running` / `succeeded` / `needs_script` / `failed`, log tail, episode list |
 | `GET /jobs` | recent jobs |
 | `GET /series` | progress and uploaded links per series |
 | `GET /health` | liveness |
+
+## Free script writing with Claude connectors (no API key)
+
+With `claude.mode: session` the pipeline downloads and slices the chapters, then stops with exit code
+3 (`needs_script` in the API, a "waiting for script" message on Discord) and writes
+`workspace/<slug>/episodes/ep_NNN/SCRIPT_BRIEF.md`. That brief holds the style rules, the JSON format,
+and every panel path in order. Any Claude session on your existing Claude plan can then read the panels,
+write `script.json`, and run the `make --episode N` command printed at the bottom. The script is
+checked on load: out-of-range panels are dropped, and the YouTube description is filled in.
+
+To run this every day without you, use a Claude Code scheduled task (claude.ai/code, cloud
+environment with this repository). The prompt it needs is in `docs/scheduled-task-prompt.md`. Each
+run makes the next episode, writes the script itself, renders, uploads if YouTube is on, and emails
+you the result through the Gmail connector.
 
 ## Copyright
 

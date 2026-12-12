@@ -9,3 +9,5 @@ __pycache__/
 venv/
 *.zip
 assets/models/
+samples/
+assets/music/_generated/
