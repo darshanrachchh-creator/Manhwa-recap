@@ -1,0 +1,240 @@
+"""End-to-end episode pipeline: download -> slice -> script -> voice -> video -> thumbnail -> upload.
+
+Every step writes its output to the episode folder and is skipped when that
+output already exists, so a crashed run can simply be started again.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from . import render, scraper, slicer, tts
+from .config import load_state, root_path, save_state, series_paths
+from .media import probe_duration, require_ffmpeg
+from .thumbnail import make_thumbnail
+
+
+def _log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def plan_episode(paths, series: dict, state: dict) -> dict:
+    """The chapters of the next episode (fixed once chosen, so reruns are stable)."""
+    ep = state["next_episode"]
+    plan_file = paths.episode(ep) / "plan.json"
+    if plan_file.exists():
+        return json.loads(plan_file.read_text())
+    m0, n0 = state["next_manhwa_chapter"], state["next_novel_chapter"]
+    mk = int(series.get("manhwa_chapters_per_episode", 8))
+    nk = int(series.get("novel_chapters_per_episode", 0))
+    has_novel = (series.get("novel") or {}).get("source", "none") != "none"
+    plan = {"episode": ep,
+            "manhwa_chapters": list(range(m0, m0 + mk)),
+            "novel_chapters": list(range(n0, n0 + nk)) if has_novel and nk > 0 else []}
+    plan_file.parent.mkdir(parents=True, exist_ok=True)
+    plan_file.write_text(json.dumps(plan, indent=2))
+    return plan
+
+
+def fetch_sources(paths, series: dict, plan: dict) -> None:
+    mcfg = series.get("manhwa") or {}
+    for n in plan["manhwa_chapters"]:
+        d = paths.manhwa_chapter(n)
+        if mcfg.get("source", "web") == "web":
+            _log(f"  download manhwa ch {n}")
+            count = scraper.download_manhwa_chapter(n, mcfg, d)
+            _log(f"    {count} images")
+        elif not d.exists():
+            raise SystemExit(f"Missing local manhwa images: {d}")
+    ncfg = series.get("novel") or {}
+    for n in plan["novel_chapters"]:
+        f = paths.novel_chapter(n)
+        if ncfg.get("source") == "web":
+            _log(f"  download novel ch {n}")
+            scraper.download_novel_chapter(n, ncfg, f)
+        elif not f.exists():
+            raise SystemExit(f"Missing local novel text: {f}")
+
+
+def slice_panels(paths, plan: dict) -> dict[int, list[Path]]:
+    out = {}
+    for n in plan["manhwa_chapters"]:
+        count = slicer.slice_chapter(paths.manhwa_chapter(n), paths.panel_dir(n))
+        out[n] = slicer.list_panels(paths.panel_dir(n))
+        _log(f"  ch {n}: {count} panels")
+    return out
+
+
+def novel_slices(plan: dict) -> dict[int, list[int]]:
+    """Map each manhwa chapter to the novel chapters that cover the same events.
+
+    Novels usually run 2-3 chapters per manhwa chapter; the ratio comes from the
+    configured ranges. One extra novel chapter on each side gives Claude slack
+    when the adaptation does not line up exactly.
+    """
+    m, n = plan["manhwa_chapters"], plan["novel_chapters"]
+    if not n:
+        return {c: [] for c in m}
+    out = {}
+    for i, c in enumerate(m):
+        lo = int(i * len(n) / len(m))
+        hi = int((i + 1) * len(n) / len(m))
+        out[c] = n[max(0, lo - 1):min(len(n), max(hi, lo + 1) + 1)]
+    return out
+
+
+def build_description(series: dict, plan: dict, meta: dict, ycfg: dict) -> str:
+    tpl = ycfg.get("description_template") or (
+        "Manhwa name: {series}\nChapter summary: {first} ~ {last}\n\n~  Channel Tags\n\n{tags}\n{hashtags}")
+    tags = ", ".join(meta.get("tags", []))
+    hashtags = " ".join("#" + t.replace(" ", "").lower() for t in (ycfg.get("hashtags") or
+                        ["manhwa", "manhwarecap", "manhwasummary", "webtoon", "manhua"]))
+    return tpl.format(series=series.get("title", series["slug"]), first=plan["manhwa_chapters"][0],
+                      last=plan["manhwa_chapters"][-1], tags=tags, hashtags=hashtags).strip()
+
+
+def write_script(cfg, series, paths, plan, panels, ep_dir: Path, dry_run: bool) -> dict:
+    script_file = ep_dir / "script.json"
+    if script_file.exists():
+        return json.loads(script_file.read_text())
+    from .scriptwriter import ScriptWriter, offline_chapter_script
+
+    slices = novel_slices(plan)
+    partial_file = ep_dir / "script.partial.json"
+    prog = json.loads(partial_file.read_text()) if partial_file.exists() else {"segments": [], "summary": ""}
+    segments, summary = prog["segments"], prog["summary"]
+    done = {s["chapter"] for s in segments}
+    writer = None if dry_run else ScriptWriter(cfg.get("claude", {}), series)
+
+    for i, ch in enumerate(plan["manhwa_chapters"]):
+        if ch in done:
+            continue
+        _log(f"  writing chapter {ch} ({i + 1}/{len(plan['manhwa_chapters'])})")
+        if dry_run:
+            segs = offline_chapter_script(ch, panels[ch])
+        else:
+            novel = "\n\n".join(f"=== Novel chapter {n} ===\n{paths.novel_chapter(n).read_text(encoding='utf-8')}"
+                                for n in slices[ch])
+            recent = " ".join(s["narration"] for s in segments[-12:])
+            segs, summary = writer.write_chapter(ch, panels[ch], novel, summary, recent, is_first=not segments)
+        segments += segs
+        partial_file.write_text(json.dumps({"segments": segments, "summary": summary}, indent=1, ensure_ascii=False))
+
+    # thumbnail candidates spread over the whole run
+    allp = [(ch, i + 1, p) for ch in plan["manhwa_chapters"] for i, p in enumerate(panels[ch])]
+    step = max(1, len(allp) // 30)
+    cands = allp[::step][:30]
+    if dry_run:
+        meta = {"hook": "This is a dry run preview. To understand all this, let's go back to the beginning.",
+                "title": f"{series.get('title')} (preview) - Manhwa Recap", "tags": ["preview"],
+                "thumbnail_chapter": cands[0][0], "thumbnail_panel": cands[0][1],
+                "thumbnail_label_left": "F-RANK", "thumbnail_label_right": "SS-RANK",
+                "thumbnail_text": "DRY RUN"}
+    else:
+        _log("  writing cold open, title, tags and thumbnail plan")
+        opening = " ".join(s["narration"] for s in segments[:40])
+        meta = writer.write_meta(plan["manhwa_chapters"], summary, opening, cands)
+    ch, p = meta["thumbnail_chapter"], meta["thumbnail_panel"]
+    if ch not in panels or not 1 <= p <= len(panels[ch]):
+        meta["thumbnail_chapter"], meta["thumbnail_panel"] = cands[0][0], cands[0][1]
+    meta["description"] = build_description(series, plan, meta, cfg.get("youtube", {}))
+    script = {"meta": meta, "summary": summary, "segments": segments}
+    script_file.write_text(json.dumps(script, indent=2, ensure_ascii=False))
+    partial_file.unlink(missing_ok=True)
+    return script
+
+
+def make_episode(cfg: dict, series: dict, dry_run: bool = False) -> Path:
+    require_ffmpeg()
+    paths = series_paths(cfg, series)
+    state = load_state(paths, series)
+    plan = plan_episode(paths, series, state)
+    ep = plan["episode"]
+    # previews live in their own folder so a real run never reuses placeholder output
+    ep_dir = paths.episodes / f"preview_{ep:03d}" if dry_run else paths.episode(ep)
+    ep_dir.mkdir(parents=True, exist_ok=True)
+    video = ep_dir / "video.mp4"
+    _log(f"[{series['slug']}] episode {ep}: manhwa ch {plan['manhwa_chapters'][0]}-"
+         f"{plan['manhwa_chapters'][-1]}" + (f", novel ch {plan['novel_chapters'][0]}-"
+                                              f"{plan['novel_chapters'][-1]}" if plan["novel_chapters"] else ""))
+
+    _log("1/6 sources (download chapters)");    fetch_sources(paths, series, plan)
+    _log("2/6 panels");     panels = slice_panels(paths, plan)
+    _log("3/6 script");     script = write_script(cfg, series, paths, plan, panels, ep_dir, dry_run)
+    meta = script["meta"]
+    thumb_panel = panels[meta["thumbnail_chapter"]][meta["thumbnail_panel"] - 1]
+
+    _log("4/6 narration")
+    tcfg, vcfg = cfg.get("tts", {}), cfg.get("video", {})
+    pause = float(tcfg.get("pause_between_lines", 0.25))
+    # cold open plays over a fast montage of striking panels from across the whole run
+    allp = [p for ch in plan["manhwa_chapters"] for p in panels[ch]]
+    montage = [thumb_panel] + allp[len(allp) // 12::max(1, len(allp) // 12)][:11]
+    lines = [{"text": meta["hook"], "panels": montage}]
+    for s in script["segments"]:
+        lines.append({"text": s["narration"], "panels": [panels[s["chapter"]][p - 1] for p in s["panels"]]})
+    wavs = [ep_dir / "audio" / f"line_{i:04d}.wav" for i in range(len(lines))]
+    from concurrent.futures import ThreadPoolExecutor
+    workers = int(tcfg.get("parallel", 4))
+    with ThreadPoolExecutor(max(1, workers)) as ex:
+        futs = [ex.submit(tts.synth_line, ln["text"], w, tcfg, dry_run) for ln, w in zip(lines, wavs)]
+        for i, (ln, f) in enumerate(zip(lines, futs)):
+            ln["duration"] = f.result()
+            if i % 50 == 0 or i == len(lines) - 1:
+                _log(f"    voice line {i + 1}/{len(lines)}")
+    outro = float(vcfg.get("outro_seconds", 0))
+    if outro > 0:
+        w = ep_dir / "audio" / "outro.wav"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-t", str(outro),
+                        "-i", "anullsrc=r=48000:cl=mono", str(w)], check=True)
+        lines.append({"text": "", "panels": lines[-1]["panels"][-1:], "duration": probe_duration(w)})
+        wavs.append(w)
+    narration = ep_dir / "narration.flac"
+    tts.concat_wavs(wavs, narration)
+    _log(f"    narration length {probe_duration(narration) / 60:.1f} min")
+
+    if not video.exists():
+        _log("5/6 video")
+        shots = render.build_timeline(lines, float(vcfg.get("min_seconds_per_panel", 1.6)), pause)
+        clips = render.render_clips(shots, ep_dir / "clips", vcfg)
+        render.write_ass(lines, pause, ep_dir / "subs.ass", vcfg)
+        render.final_render(ep_dir, clips, narration, video, vcfg,
+                            root_path(cfg, "assets/music"), root_path(cfg, "assets/fonts"))
+    _log("6/6 thumbnail")
+    thumb = ep_dir / "thumbnail.jpg"
+    make_thumbnail(thumb_panel, meta, thumb, cfg.get("thumbnail", {}), root_path(cfg, "assets/fonts"))
+    (ep_dir / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+
+    # advance the series only once the episode is fully built
+    if not dry_run:
+        state["episodes"][str(ep)] = {"status": "rendered", **plan}
+        state["next_episode"] = ep + 1
+        state["next_manhwa_chapter"] = plan["manhwa_chapters"][-1] + 1
+        if plan["novel_chapters"]:
+            state["next_novel_chapter"] = plan["novel_chapters"][-1] + 1
+    save_state(paths, state)
+    _log(f"done: {video}")
+    return ep_dir
+
+
+def upload_pending(cfg: dict, series: dict) -> None:
+    from .uploader import get_service, upload_video
+    ycfg = cfg.get("youtube", {})
+    paths = series_paths(cfg, series)
+    state = load_state(paths, series)
+    pending = [k for k, v in sorted(state["episodes"].items(), key=lambda kv: int(kv[0]))
+               if v["status"] == "rendered"]
+    if not pending:
+        _log("nothing to upload")
+        return
+    yt = get_service(root_path(cfg, ycfg["client_secrets"]), root_path(cfg, ycfg["token_file"]),
+                     interactive=False)
+    for k in pending:
+        ep_dir = paths.episode(int(k))
+        meta = json.loads((ep_dir / "metadata.json").read_text())
+        _log(f"[{series['slug']}] uploading episode {k}: {meta['title']}")
+        vid = upload_video(yt, ep_dir / "video.mp4", ep_dir / "thumbnail.jpg", meta, ycfg,
+                           series.get("playlist_id", ""))
+        state["episodes"][k].update(status="uploaded", video_id=vid)
+        save_state(paths, state)

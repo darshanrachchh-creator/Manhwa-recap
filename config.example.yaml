@@ -1,0 +1,98 @@
+# Copy to config.yaml and edit. Secrets (API keys) go in .env, never in this file.
+
+workspace: workspace
+
+# Visual preset:
+#   channel   = long-form recap channel look (full-height panel over a smeared blur of itself,
+#               no on-screen text, clean image). Fastest to render.
+#   cinematic = subtitles + colour grade + light leaks + sparkles + vignette + film grain.
+style: channel
+
+claude:
+  model: claude-opus-5-5         # claude-sonnet-5-5 costs about half
+  effort: medium
+  use_vision: true               # Claude looks at every panel (best panel/narration sync)
+  max_panels_per_request: 80
+  words_per_chapter: 1200        # dense, nearly panel-by-panel narration (~6 min per chapter at ~200 wpm)
+  language: English
+
+tts:
+  engine: edge                   # edge (free) | elevenlabs (paid, most natural; set ELEVENLABS_API_KEY in .env)
+  voice: en-US-AndrewNeural      # deep, energetic male narrator. Others: en-US-ChristopherNeural, en-US-GuyNeural, en-US-BrianNeural
+  rate: "+20%"                   # recap channels narrate fast (~200 words per minute)
+  pitch: "-2Hz"
+  pause_between_lines: 0.15
+  parallel: 4                    # voice lines generated at the same time
+  elevenlabs_voice_id: ""        # from your ElevenLabs voice library
+  elevenlabs_model: eleven_multilingual_v2
+  elevenlabs_speed: 1.1
+
+video:
+  width: 1920
+  height: 1080
+  fps: 30
+  min_seconds_per_panel: 1.8
+  music_volume: 0.08             # quiet music bed under the voice (tracks from assets/music/)
+  outro_seconds: 0
+  # Everything below is already set by the style preset; uncomment to override.
+  # background: stretch          # stretch | cover
+  # panel_fill: 1.0              # 1.0 = panel uses the full frame height
+  # burn_subtitles: false
+  # subtitle_font: Arial Black
+  # subtitle_size: 64
+  # fx: {enabled: false, grade: true, leaks: 0.6, sparkles: 70, vignette: 0.75, grain: 9}
+
+thumbnail:
+  font_file: ""                  # a heavy .ttf (Impact / Anton / Bebas); empty = auto-detect
+  text_color: "#FFE600"
+
+youtube:
+  enabled: true
+  client_secrets: secrets/client_secret.json
+  token_file: secrets/youtube_token.json
+  privacy: public                # public | unlisted | private
+  publish_time: ""               # e.g. "18:00" = schedule for the next 18:00 local time
+  category_id: "24"
+  made_for_kids: false
+  synthetic_media: false
+  default_tags: [manhwa, manhwa recap, manhwa summary, webtoon recap, manhwa explained]
+  hashtags: [manhwa, manhwarecap, manhwasummary, webtoon, manhua]
+  # {series} {first} {last} {tags} {hashtags}
+  description_template: |
+    Manhwa name: {series}
+    Chapter summary: {first} ~ {last}
+
+    ~  Channel Tags
+
+    {tags}
+    {hashtags}
+  description_footer: |
+    All rights to the original work belong to its creators. Support the official release.
+
+series:
+  - slug: my-series
+    title: "My Series Title"
+    playlist_id: ""
+    # Long-form: one video covers a big run of chapters (the reference channel does 50-100 per video).
+    manhwa_chapters_per_episode: 60
+    novel_chapters_per_episode: 150     # leave 0 if you don't use the novel
+    start_manhwa_chapter: 1
+    start_novel_chapter: 1
+
+    manhwa:
+      source: web                       # web | local (workspace/<slug>/raw/manhwa/ch_0001/*.jpg)
+      chapter_url: "https://example.com/manga/my-series/chapter-{n}/"
+      image_selector: "div.reading-content img"
+      use_browser: false
+      headers:
+        Referer: "https://example.com/"
+      delay_seconds: 1.5
+
+    novel:
+      source: web                       # web | local (workspace/<slug>/raw/novel/ch_0001.txt) | none
+      chapter_url: "https://example.com/novel/my-series/chapter-{n}"
+      text_selector: "div.chapter-content"
+      use_browser: false
+      delay_seconds: 1.5
+
+    writer_notes: ""                    # e.g. "MC is Kim Junu. Spell the guild 'Black Lotus'."

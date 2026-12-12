@@ -1,0 +1,149 @@
+# Manhwa Recap Automation
+
+Fully automated long-form manhwa recap channel: chapters in, finished multi-hour YouTube recap out.
+
+```
+ n8n (schedule, monitor, notify)
+   │  POST /jobs {"command":"run"}            ┌───────────────── worker (Python) ─────────────────┐
+   └────────────────────────────────────────► │ 1 download manhwa chapters + matching novel text   │
+        poll /jobs/{id} every 10 min          │ 2 cut webtoon strips into panels                   │
+   ◄──────────────────────────────────────────│ 3 Claude writes dense recap narration per chapter, │
+   Discord: "episode ready" / "failed"        │   looking at every panel, + cold open, title, tags │
+                                              │ 4 voice-over (Edge-TTS free, or ElevenLabs)        │
+                                              │ 5 1080p video: full-height panels over smeared blur│
+                                              │ 6 thumbnail: yellow CAPS labels + arrows           │
+                                              │ 7 upload to YouTube (+ playlist, scheduled publish)│
+                                              └────────────────────────────────────────────────────┘
+```
+
+## The format it produces
+
+Modelled on the format of the big long-form recap channels (studied from a top channel's videos):
+
+| | |
+|---|---|
+| Length | One video recaps a long run of chapters: 50–100 chapters gives 2–8 hours |
+| Opening | 45–60 s cold open about the premise over a montage of panels, ending "To understand all this, let's go back to the beginning." |
+| Narration | Fast (~200 wpm), dense, present tense, nearly every panel narrated (~1,200 words per chapter), dialogue as reported speech, power-system logic explained |
+| Visuals | 1080p30, the panel at full height (tall panels scroll, others slowly pan) over a heavily blurred, stretched copy of itself; no on-screen text; quiet music bed |
+| Title | `[underdog setup], [twist] and [payoff]!` with CAPS power words, ending `- Manhwa Recap` |
+| Thumbnail | Striking character panel, saturated, big yellow CAPS labels with black outline and arrows (`F-RANK HUNTER` → ← `SS-RANK HUNTER`) |
+| Description | `Manhwa name / Chapter summary: 1 ~ 88 / Channel Tags / hashtags` |
+
+Set `style: cinematic` in `config.yaml` instead for subtitles, colour grade, light leaks, sparkles,
+vignette and film grain.
+
+It copies the *format*, not anyone's channel: use your own channel name, branding and voice.
+
+## Quick start (Docker, recommended: any PC or VPS)
+
+1. Install Docker Desktop (Windows/Mac) or Docker Engine (Linux).
+2. Configure:
+   ```bash
+   cp .env.example .env                    # add ANTHROPIC_API_KEY, WORKER_TOKEN, DISCORD_WEBHOOK_URL
+   cp config.example.yaml config.yaml      # add your series (see below)
+   ```
+3. YouTube login, once, on a computer with a browser (see "YouTube setup"). This creates
+   `secrets/youtube_token.json`.
+4. Start everything:
+   ```bash
+   docker compose up -d --build
+   ```
+5. Open n8n at http://localhost:5678, create the owner account, then **Workflows → Import from
+   File → `n8n/manhwa-recap-workflow.json`**. Click **Execute workflow** to run once now, or toggle
+   it **Active** for a new episode every day at 06:00.
+
+Check the first episode before going fully automatic: set `youtube.privacy: private`, run once, watch
+the video in `workspace/<series>/episodes/ep_001/`, then switch to `public`.
+
+## Without Docker
+
+Needs Python 3.10+ and ffmpeg.
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m recap make --dry-run    # free preview: real panels, placeholder voice, no API calls
+python -m recap make              # build the next episode
+python -m recap upload            # upload finished episodes
+python -m recap run               # make + upload (what the schedule calls)
+python -m recap status
+uvicorn recap.server:app --port 8000    # the API n8n talks to
+```
+
+## Adding a series (`config.yaml`)
+
+| Field | What to put |
+|---|---|
+| `manhwa.chapter_url` | Chapter page URL with `{n}` for the chapter number |
+| `manhwa.image_selector` | CSS selector for the page images: right-click a panel → Inspect, e.g. `div.reading-content img` |
+| `use_browser: true` | For sites that load images with JavaScript (also `pip install playwright && playwright install chromium`) |
+| `novel.*` | Same for novel chapters, or `source: none` to narrate from the panels alone |
+| `manhwa_chapters_per_episode` | Chapters per video. 60 ≈ 6 hours. Smaller runs (10–20) work too |
+| `novel_chapters_per_episode` | Novel chapters covering the same events (novels run ~2–3× the chapter count). The pipeline maps them onto manhwa chapters proportionally |
+| `writer_notes` | Character name spellings, terms, tone |
+
+`source: local` instead of `web` reads your own files: `workspace/<slug>/raw/manhwa/ch_0001/*.jpg`
+and `workspace/<slug>/raw/novel/ch_0001.txt`.
+
+Put royalty-free music in `assets/music/` (one track is looped quietly under the voice) and a heavy
+font such as Anton or Bebas Neue in `assets/fonts/` for thumbnails.
+
+## YouTube setup (one time)
+
+1. https://console.cloud.google.com → new project → enable **YouTube Data API v3**.
+2. **OAuth consent screen**: External, add your Google account as a test user.
+3. **Credentials → Create OAuth client ID → Desktop app**, download the JSON to `secrets/client_secret.json`.
+4. On a computer with a browser: `pip install -r requirements.txt` then `python -m recap auth-youtube`,
+   pick the channel. Copy the resulting `secrets/youtube_token.json` to the server if needed.
+
+Limits to know:
+- Videos over 15 minutes need a **phone-verified** channel; the maximum is 12 hours.
+- Until Google approves your project in the YouTube API audit, API uploads are locked to private.
+  Submit the "YouTube API Services – Audit and Quota Extension" form once things work.
+- Default API quota allows about 6 uploads per day: plenty here.
+
+## Costs and timings for a 60-chapter (~6 hour) video
+
+| Step | Time (4-core machine) | Cost |
+|---|---|---|
+| Download + panels | 10–30 min | free |
+| Claude script (vision) | 30–60 min | ≈ $12–18 with Opus 5.5, about half with `model: claude-sonnet-5-5` |
+| Voice (Edge-TTS) | 20–40 min | free (ElevenLabs: paid per character) |
+| Render | 1–2 h | free |
+| Upload (~3–5 GB) | depends on your upload speed | free |
+
+Every step saves its output and is skipped on re-run, so a crash or reboot just resumes. To redo a
+step for an episode, delete its file (`script.json`, `audio/`, `clips/`, `video.mp4`) and run again.
+
+## n8n workflow
+
+`n8n/manhwa-recap-workflow.json`: Schedule (daily 06:00) or manual → `POST /jobs` → wait 10 min →
+`GET /jobs/{id}` → loop until finished → Discord message with the new video link, or the last log
+lines if it failed. The API refuses to start a duplicate job while one is still running, so a long
+render never stacks up.
+
+Worker API (all calls need `Authorization: Bearer $WORKER_TOKEN`):
+
+| Call | |
+|---|---|
+| `POST /jobs` `{"command": "run" \| "make" \| "upload", "series": "slug" \| null, "dry_run": false}` | queue a job |
+| `GET /jobs/{id}` | `queued` / `running` / `succeeded` / `failed`, log tail, episode list |
+| `GET /jobs` | recent jobs |
+| `GET /series` | progress and uploaded links per series |
+| `GET /health` | liveness |
+
+## Copyright
+
+Recap channels live with Content ID claims and strikes; three strikes ends a channel. The narration
+is written as original commentary rather than copied from the novel, which helps, but the panels are
+the rights holders' artwork. Downloading from unofficial scan or novel sites is your legal risk.
+Credit the creators (the description footer does), and prefer series whose rights holders tolerate recaps.
+
+## Layout
+
+```
+recap/            scraper, slicer, scriptwriter (Claude), tts, render, fx, thumbnail, uploader, pipeline, server (API)
+n8n/              importable n8n workflow
+config.example.yaml   .env.example   Dockerfile   docker-compose.yml
+workspace/        (created) downloads, panels, episodes/ep_###/{script.json, video.mp4, thumbnail.jpg, metadata.json}
+```

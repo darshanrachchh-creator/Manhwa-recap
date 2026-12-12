@@ -1,0 +1,222 @@
+"""Write long-form recap narration with Claude, in the style of the big manhwa recap channels.
+
+Format (studied from top recap channels):
+  * one video recaps a whole series run (often 50-100+ chapters, 2-8 hours)
+  * 45-60 second cold open about the premise, then "To understand all this,
+    let's go back to the beginning."
+  * dense, fast, present-tense retelling of nearly every panel (~1,000-1,400
+    words per chapter), dialogue turned into reported speech
+  * the hero is "the protagonist", "the MC", "our guy" or his name
+
+One request per manhwa chapter. Each request gets: a running story summary
+(so continuity holds across 100+ chapters without resending everything), the
+tail of the previous narration, the novel chapters that line up with this
+manhwa chapter, and the chapter's panels as images. Claude returns narration
+lines (each tied to the panels on screen while it is read) plus an updated
+story summary. A final request writes the cold open, title, tags and
+thumbnail plan.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+from pathlib import Path
+
+import anthropic
+from PIL import Image
+
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+SYSTEM = """You are the head writer of a top YouTube manhwa recap channel whose videos recap entire
+series in one sitting (2-8 hours). Your narration is read by a fast, energetic text-to-speech voice
+over the manhwa panels, so the words carry everything.
+
+Voice and style:
+- Present tense, third person. Call the hero by name, "the protagonist", "the MC" or "our guy", varied.
+- Retell the story densely and in order: every meaningful panel gets at least one sentence. Turn
+  dialogue into reported speech ("The nurse tells him not to move and runs to get the doctor").
+- Explain the game/system/power logic, stats, ranks, skills and why each move is clever. Viewers love
+  the power fantasy: highlight every humiliation, comeback, level-up and reveal.
+- Short, punchy sentences mixed with longer ones. Plain spoken English. No meta talk ("in this
+  chapter", "the panel", "the author", "the webtoon"), no chapter numbers, no emojis, no headings.
+- Use the novel text only to add depth (inner thoughts, lore, clearer explanations) for the events
+  the panels show. Never run ahead of the panels. Always write in your own words; never copy
+  sentences from the novel.
+- TTS-safe: no symbols, no abbreviations except MC, numbers as words when short ("ten thousand").
+
+Panel matching:
+- Each narration line lists the panel numbers on screen while it is read, in story order, 1-3 panels
+  per line, ascending across the chapter. Use almost every panel; skip only blank, credit, ad or
+  duplicate panels. Lines are 1-3 sentences."""
+
+CHAPTER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "segments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "narration": {"type": "string"},
+                    "panels": {"type": "array", "items": {"type": "integer"}},
+                },
+                "required": ["narration", "panels"],
+                "additionalProperties": False,
+            },
+        },
+        "story_summary": {"type": "string"},
+    },
+    "required": ["segments", "story_summary"],
+    "additionalProperties": False,
+}
+
+META_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "hook": {"type": "string"},
+        "title": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "thumbnail_chapter": {"type": "integer"},
+        "thumbnail_panel": {"type": "integer"},
+        "thumbnail_label_left": {"type": "string"},
+        "thumbnail_label_right": {"type": "string"},
+        "thumbnail_text": {"type": "string"},
+    },
+    "required": ["hook", "title", "tags", "thumbnail_chapter", "thumbnail_panel",
+                 "thumbnail_label_left", "thumbnail_label_right", "thumbnail_text"],
+    "additionalProperties": False,
+}
+
+
+def _image_block(path: Path, max_side: int = 768) -> dict:
+    im = Image.open(path).convert("RGB")
+    im.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=72)
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.standard_b64encode(buf.getvalue()).decode()}}
+
+
+class ScriptWriter:
+    def __init__(self, claude_cfg: dict, series: dict):
+        self.cfg = claude_cfg
+        self.series = series
+        self.client = anthropic.Anthropic()
+        self.model = claude_cfg.get("model", "claude-opus-5-5")
+
+    def _call(self, content: list, schema: dict, max_tokens: int = 16000) -> dict:
+        resp = self.client.beta.messages.create(
+            model=self.model,
+            max_tokens=max_tokens,
+            betas=[FALLBACK_BETA],
+            fallbacks="default",          # re-run on a fallback model if a safety classifier declines
+            system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
+            output_config={"effort": self.cfg.get("effort", "medium"),
+                           "format": {"type": "json_schema", "schema": schema}},
+            messages=[{"role": "user", "content": content}],
+        )
+        if resp.stop_reason == "refusal":
+            raise RuntimeError(f"Claude declined this request: {resp.stop_details}")
+        if resp.stop_reason == "max_tokens":
+            raise RuntimeError("Claude hit max_tokens; lower words_per_chapter or max_panels_per_request")
+        text = next(b.text for b in resp.content if b.type == "text")
+        u = resp.usage
+        print(f"    tokens: in={u.input_tokens} cache_read={u.cache_read_input_tokens or 0} "
+              f"out={u.output_tokens}", flush=True)
+        return json.loads(text)
+
+    def _header(self) -> str:
+        notes = self.series.get("writer_notes") or ""
+        return (f"Series: {self.series.get('title', self.series['slug'])}\n"
+                f"Narration language: {self.cfg.get('language', 'English')}\n"
+                + (f"Notes from the channel owner (names, tone, terms): {notes}\n" if notes else ""))
+
+    def write_chapter(self, chapter: int, panels: list[Path], novel_text: str,
+                      summary: str, recent: str, is_first: bool) -> tuple[list[dict], str]:
+        n_words = int(self.cfg.get("words_per_chapter", 1200))
+        max_p = int(self.cfg.get("max_panels_per_request", 80))
+        use_vision = self.cfg.get("use_vision", True)
+        parts = [list(range(i, min(i + max_p, len(panels)))) for i in range(0, len(panels), max_p)]
+        segments: list[dict] = []
+        for part_i, idxs in enumerate(parts):
+            tail = (recent + " " + " ".join(s["narration"] for s in segments)).strip()
+            content = [{"type": "text", "text": self._header()},
+                       {"type": "text", "text": "<story_so_far>\n" + (summary or "(nothing yet: this is the very start of the series)")
+                        + "\n</story_so_far>"},
+                       {"type": "text", "text": "<previous_narration_tail>\n" + (tail[-3500:] or "(none)")
+                        + "\n</previous_narration_tail>"}]
+            if novel_text:
+                content.append({"type": "text", "text": f"<novel_source>\n{novel_text}\n</novel_source>"})
+            if use_vision:
+                content.append({"type": "text", "text": f"Manhwa panels, part {part_i + 1} of {len(parts)} of this chapter:"})
+                for i in idxs:
+                    content.append({"type": "text", "text": f"[Panel {i + 1}]"})
+                    content.append(_image_block(panels[i]))
+            words = max(120, n_words * len(idxs) // max(1, len(panels)))
+            start_note = ("This is the beginning of the recap proper (the cold open is written separately), "
+                          "so open by setting the scene. ") if is_first and part_i == 0 and not segments else \
+                         "Continue seamlessly from the previous narration; do not recap it again. "
+            content.append({"type": "text", "text": (
+                f"Write the narration for panels {idxs[0] + 1}-{idxs[-1] + 1} (about {words} words). {start_note}"
+                + ("" if use_vision else "You cannot see the panels; spread them evenly across your lines. ")
+                + "Then return story_summary: the story so far updated with these events, at most 350 words, "
+                  "keeping key names, powers, ranks, goals and unresolved threads. Return JSON only.")})
+            data = self._call(content, CHAPTER_SCHEMA)
+            valid = {i + 1 for i in idxs}
+            for seg in data["segments"]:
+                text = seg["narration"].strip()
+                if text:
+                    segments.append({"chapter": chapter, "narration": text,
+                                     "panels": sorted({p for p in seg["panels"] if p in valid})})
+            summary = data["story_summary"].strip() or summary
+        _fill_missing_panels(segments, len(panels))
+        return segments, summary
+
+    def write_meta(self, chapters: list[int], summary: str, opening: str,
+                   thumb_candidates: list[tuple[int, int, Path]]) -> dict:
+        content = [{"type": "text", "text": self._header() + (
+            f"This video recaps manhwa chapters {chapters[0]} to {chapters[-1]}.\n\n"
+            f"<whole_story_summary>\n{summary}\n</whole_story_summary>\n\n"
+            f"<opening_narration>\n{opening}\n</opening_narration>")}]
+        if self.cfg.get("use_vision", True):
+            content.append({"type": "text", "text": "Thumbnail candidate panels:"})
+            for ch, p, path in thumb_candidates:
+                content.append({"type": "text", "text": f"[Chapter {ch} Panel {p}]"})
+                content.append(_image_block(path, 512))
+        content.append({"type": "text", "text": (
+            "Write the packaging for this video:\n"
+            "- hook: a 120-170 word cold open about the PREMISE, read before the recap. Open on the hero's "
+            "lowest point in one blunt line (like 'This guy is a broke, washed up loser.'), then the twist "
+            "that changes everything and the edge only he has, escalating to how nobody can explain what he "
+            "becomes. Do not spoil the ending. End with exactly: 'To understand all this, let's go back to "
+            "the beginning.'\n"
+            "- title: 70-100 characters, formula '[underdog setup], [twist/power] and [payoff]!' with 2-4 "
+            "key words in CAPS and ending with ' - Manhwa Recap'. Examples of the style: 'He Was BETRAYED But "
+            "Reincarnated With a PERFECT BODY To Get REVENGE! - Manhwa Recap', 'Everyone Thinks He's WEAK, "
+            "But He Can LEVEL UP 50X FASTER Than Anyone Else! - Manhwa Recap'.\n"
+            "- tags: 15-25 search tags (genre, tropes, series name).\n"
+            "- thumbnail_chapter / thumbnail_panel: the candidate with the most striking character close-up.\n"
+            "- thumbnail_label_left / thumbnail_label_right: 1-3 word CAPS labels with arrows, e.g. "
+            "'F-RANK HUNTER' vs 'SS-RANK HUNTER', 'LEVEL 1' vs 'LEVEL 999'. Use empty right label if only one fits.\n"
+            "- thumbnail_text: 2-4 CAPS words as a fallback headline.\nReturn JSON only.")})
+        return self._call(content, META_SCHEMA, max_tokens=8000)
+
+
+def _fill_missing_panels(segments: list[dict], n_panels: int) -> None:
+    last = 1
+    for seg in segments:
+        if not seg["panels"]:
+            seg["panels"] = [min(n_panels, last)]
+        last = seg["panels"][-1]
+
+
+def offline_chapter_script(chapter: int, panels: list[Path], per_line: int = 2) -> list[dict]:
+    """Placeholder narration for --dry-run previews (no API calls)."""
+    segs = []
+    for i in range(0, len(panels), per_line):
+        ids = list(range(i + 1, min(i + per_line, len(panels)) + 1))
+        segs.append({"chapter": chapter, "panels": ids,
+                     "narration": f"Preview line for chapter {chapter}, panels {ids[0]} to {ids[-1]}. "
+                                  "Placeholder narration used to check the pacing and the visuals of the video."})
+    return segs

@@ -1,0 +1,9 @@
+.env
+config.yaml
+workspace/
+secrets/*
+!secrets/.keep
+__pycache__/
+*.pyc
+.venv/
+venv/
