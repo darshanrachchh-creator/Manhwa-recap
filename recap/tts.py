@@ -1,6 +1,8 @@
 """Narration audio.
 
-engine: edge        free Microsoft neural voices (default)
+engine: edge        free Microsoft neural voices (needs internet)
+engine: kokoro      free open-source neural voice that runs offline on your CPU
+                    (model files, ~350 MB, are downloaded once into assets/models/)
 engine: elevenlabs  paid, most natural; needs ELEVENLABS_API_KEY and tts.elevenlabs_voice_id
 """
 from __future__ import annotations
@@ -8,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -19,6 +22,44 @@ from .media import probe_duration
 async def _edge(text: str, voice: str, rate: str, pitch: str, out: Path) -> None:
     import edge_tts
     await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(str(out))
+
+
+KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+_kokoro = None
+_kokoro_lock = threading.Lock()
+
+
+def _kokoro_engine(cfg: dict):
+    global _kokoro
+    if _kokoro is None:
+        try:
+            from kokoro_onnx import Kokoro
+        except ImportError as e:
+            raise SystemExit("tts.engine: kokoro needs  pip install kokoro-onnx soundfile") from e
+        models = Path(cfg.get("kokoro_dir", "assets/models"))
+        models.mkdir(parents=True, exist_ok=True)
+        for name in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+            f = models / name
+            if not f.exists():
+                print(f"    downloading voice model {name} (one time)...", flush=True)
+                with requests.get(KOKORO_URL + name, stream=True, timeout=600) as r:
+                    r.raise_for_status()
+                    tmp = f.with_suffix(".part")
+                    with open(tmp, "wb") as fh:
+                        for chunk in r.iter_content(1 << 20):
+                            fh.write(chunk)
+                    tmp.rename(f)
+        _kokoro = Kokoro(str(models / "kokoro-v1.0.onnx"), str(models / "voices-v1.0.bin"))
+    return _kokoro
+
+
+def _kokoro_tts(text: str, cfg: dict, out: Path) -> None:
+    import soundfile as sf
+    with _kokoro_lock:   # one synthesis at a time; onnxruntime already uses every core
+        k = _kokoro_engine(cfg)
+        audio, sr = k.create(text, voice=cfg.get("kokoro_voice", "am_michael"),
+                             speed=float(cfg.get("kokoro_speed", 1.2)), lang=cfg.get("kokoro_lang", "en-us"))
+    sf.write(str(out), audio, sr)
 
 
 def _elevenlabs(text: str, cfg: dict, out: Path) -> None:
@@ -55,6 +96,9 @@ def synth_line(text: str, out_wav: Path, cfg: dict, dry_run: bool = False) -> fl
             try:
                 if engine == "elevenlabs":
                     _elevenlabs(text, cfg, mp3)
+                elif engine == "kokoro":
+                    mp3 = out_wav.with_suffix(".kokoro.wav")
+                    _kokoro_tts(text, cfg, mp3)
                 else:
                     asyncio.run(_edge(text, cfg.get("voice", "en-US-AndrewNeural"),
                                       cfg.get("rate", "+20%"), cfg.get("pitch", "+0Hz"), mp3))

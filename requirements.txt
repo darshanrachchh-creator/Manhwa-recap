@@ -12,3 +12,5 @@ google-auth-oauthlib>=1.2
 # playwright>=1.45   then run: playwright install chromium
 fastapi>=0.110
 uvicorn>=0.29
+kokoro-onnx>=0.4
+soundfile>=0.12

@@ -16,6 +16,7 @@ def main() -> None:
     p.add_argument("--series")
     p.add_argument("--dry-run", action="store_true",
                    help="placeholder narration + silent audio: check visuals without API costs")
+    p.add_argument("--episode", type=int, help="rebuild this existing episode instead of making the next one")
     p = sub.add_parser("upload", help="upload rendered episodes that are not on YouTube yet")
     p.add_argument("--series")
     p = sub.add_parser("run", help="make the next episode and upload it (use this from cron)")
@@ -37,7 +38,7 @@ def main() -> None:
 
     from .pipeline import make_episode, upload_pending
     if a.cmd == "make":
-        make_episode(cfg, get_series(cfg, a.series), dry_run=a.dry_run)
+        make_episode(cfg, get_series(cfg, a.series), dry_run=a.dry_run, episode=a.episode)
     elif a.cmd == "upload":
         upload_pending(cfg, get_series(cfg, a.series))
     elif a.cmd == "run":

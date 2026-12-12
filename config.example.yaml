@@ -17,12 +17,14 @@ claude:
   language: English
 
 tts:
-  engine: edge                   # edge (free) | elevenlabs (paid, most natural; set ELEVENLABS_API_KEY in .env)
+  engine: edge                   # edge (free, online) | kokoro (free, offline on your CPU) | elevenlabs (paid; ELEVENLABS_API_KEY in .env)
   voice: en-US-AndrewNeural      # deep, energetic male narrator. Others: en-US-ChristopherNeural, en-US-GuyNeural, en-US-BrianNeural
   rate: "+20%"                   # recap channels narrate fast (~200 words per minute)
   pitch: "-2Hz"
   pause_between_lines: 0.15
   parallel: 4                    # voice lines generated at the same time
+  kokoro_voice: am_michael       # male: am_michael, am_fenrir, am_puck, am_onyx, bm_george, bm_lewis
+  kokoro_speed: 1.2
   elevenlabs_voice_id: ""        # from your ElevenLabs voice library
   elevenlabs_model: eleven_multilingual_v2
   elevenlabs_speed: 1.1

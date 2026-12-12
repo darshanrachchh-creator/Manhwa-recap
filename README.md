@@ -9,7 +9,7 @@ Fully automated long-form manhwa recap channel: chapters in, finished multi-hour
         poll /jobs/{id} every 10 min          │ 2 cut webtoon strips into panels                   │
    ◄──────────────────────────────────────────│ 3 Claude writes dense recap narration per chapter, │
    Discord: "episode ready" / "failed"        │   looking at every panel, + cold open, title, tags │
-                                              │ 4 voice-over (Edge-TTS free, or ElevenLabs)        │
+                                              │ 4 voice-over (Edge/Kokoro free, or ElevenLabs)     │
                                               │ 5 1080p video: full-height panels over smeared blur│
                                               │ 6 thumbnail: yellow CAPS labels + arrows           │
                                               │ 7 upload to YouTube (+ playlist, scheduled publish)│
@@ -66,6 +66,7 @@ python -m recap make --dry-run    # free preview: real panels, placeholder voice
 python -m recap make              # build the next episode
 python -m recap upload            # upload finished episodes
 python -m recap run               # make + upload (what the schedule calls)
+python -m recap make --episode 1   # rebuild an existing episode (delete video.mp4 / script.json first to redo them)
 python -m recap status
 uvicorn recap.server:app --port 8000    # the API n8n talks to
 ```
@@ -82,11 +83,31 @@ uvicorn recap.server:app --port 8000    # the API n8n talks to
 | `novel_chapters_per_episode` | Novel chapters covering the same events (novels run ~2–3× the chapter count). The pipeline maps them onto manhwa chapters proportionally |
 | `writer_notes` | Character name spellings, terms, tone |
 
+Working example (official WEBTOON, tested):
+
+```yaml
+    manhwa:
+      source: web
+      chapter_url: "https://www.webtoons.com/en/fantasy/the-greatest-estate-developer/episode-{n}/viewer?title_no=3596&episode_no={n}"
+      image_selector: "#_imageList img"
+      headers: {Referer: "https://www.webtoons.com/"}
+```
+
 `source: local` instead of `web` reads your own files: `workspace/<slug>/raw/manhwa/ch_0001/*.jpg`
 and `workspace/<slug>/raw/novel/ch_0001.txt`.
 
 Put royalty-free music in `assets/music/` (one track is looped quietly under the voice) and a heavy
 font such as Anton or Bebas Neue in `assets/fonts/` for thumbnails.
+
+## Voices
+
+| `tts.engine` | Cost | Notes |
+|---|---|---|
+| `edge` | free | Microsoft neural voices, needs internet. `voice: en-US-AndrewNeural`, `rate: "+20%"` |
+| `kokoro` | free | Open-source neural voice, fully offline, about 4x faster than real time on a CPU. Downloads ~350 MB of model files once. `kokoro_voice: am_michael` |
+| `elevenlabs` | paid | Most natural. `ELEVENLABS_API_KEY` in `.env`, `elevenlabs_voice_id` in config |
+
+The final mix is levelled to -14 LUFS (YouTube's loudness target).
 
 ## YouTube setup (one time)
 
@@ -108,7 +129,7 @@ Limits to know:
 |---|---|---|
 | Download + panels | 10–30 min | free |
 | Claude script (vision) | 30–60 min | ≈ $12–18 with Opus 5.5, about half with `model: claude-sonnet-5-5` |
-| Voice (Edge-TTS) | 20–40 min | free (ElevenLabs: paid per character) |
+| Voice | 20–40 min | free with `edge` (online) or `kokoro` (offline, runs on your CPU); ElevenLabs paid |
 | Render | 1–2 h | free |
 | Upload (~3–5 GB) | depends on your upload speed | free |
 

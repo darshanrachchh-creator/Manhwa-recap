@@ -231,16 +231,19 @@ def final_render(ep_dir: Path, clips: list[Path], narration: Path, out: Path,
     # 3) narration + optional background music
     tracks = sorted(p for p in music_dir.glob("*") if p.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg", ".flac"))
     vol = float(vcfg.get("music_volume", 0.1))
+    # narration levelled to YouTube loudness (-14 LUFS, peaks under -1.5 dB), then the music bed under it
+    lufs = float(vcfg.get("loudness_lufs", -14))
+    graph.append(f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+                 f"loudnorm=I={lufs}:TP=-1.5:LRA=11,aresample=48000[n]")
     if tracks and vol > 0:
         cmd += ["-stream_loop", "-1", "-i", str(random.choice(tracks).resolve())]
         m = n_inputs
         n_inputs += 1
         graph.append(f"[{m}:a]volume={vol},aformat=sample_rates=48000:channel_layouts=stereo[m];"
-                     f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo[n];"
                      f"[n][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]")
         alabel = "[a]"
     else:
-        alabel = "1:a"
+        alabel = "[n]"
     if graph:
         cmd += ["-filter_complex", ";".join(graph)]
     if vlabel == "0:v":

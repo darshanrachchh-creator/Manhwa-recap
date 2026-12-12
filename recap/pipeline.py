@@ -19,9 +19,11 @@ def _log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def plan_episode(paths, series: dict, state: dict) -> dict:
+def plan_episode(paths, series: dict, state: dict, episode: int | None = None) -> dict:
     """The chapters of the next episode (fixed once chosen, so reruns are stable)."""
-    ep = state["next_episode"]
+    ep = episode or state["next_episode"]
+    if episode and not (paths.episode(ep) / "plan.json").exists():
+        raise SystemExit(f"Episode {ep} has never been planned; run `make` without --episode first")
     plan_file = paths.episode(ep) / "plan.json"
     if plan_file.exists():
         return json.loads(plan_file.read_text())
@@ -145,11 +147,13 @@ def write_script(cfg, series, paths, plan, panels, ep_dir: Path, dry_run: bool) 
     return script
 
 
-def make_episode(cfg: dict, series: dict, dry_run: bool = False) -> Path:
+def make_episode(cfg: dict, series: dict, dry_run: bool = False, episode: int | None = None) -> Path:
+    """Build the next episode, or rebuild an existing one with episode=N
+    (delete the files you want redone first, e.g. video.mp4 or script.json)."""
     require_ffmpeg()
     paths = series_paths(cfg, series)
     state = load_state(paths, series)
-    plan = plan_episode(paths, series, state)
+    plan = plan_episode(paths, series, state, episode)
     ep = plan["episode"]
     # previews live in their own folder so a real run never reuses placeholder output
     ep_dir = paths.episodes / f"preview_{ep:03d}" if dry_run else paths.episode(ep)
@@ -208,7 +212,12 @@ def make_episode(cfg: dict, series: dict, dry_run: bool = False) -> Path:
 
     # advance the series only once the episode is fully built
     if not dry_run:
-        state["episodes"][str(ep)] = {"status": "rendered", **plan}
+        prev = state["episodes"].get(str(ep), {})
+        state["episodes"][str(ep)] = {**prev, "status": prev.get("status", "rendered"), **plan}
+        if episode:   # rebuilding an old episode does not move the series forward
+            save_state(paths, state)
+            _log(f"done: {video}")
+            return ep_dir
         state["next_episode"] = ep + 1
         state["next_manhwa_chapter"] = plan["manhwa_chapters"][-1] + 1
         if plan["novel_chapters"]:

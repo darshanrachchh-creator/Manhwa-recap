@@ -106,7 +106,17 @@ class ScriptWriter:
         self.model = claude_cfg.get("model", "claude-opus-5-5")
 
     def _call(self, content: list, schema: dict, max_tokens: int = 16000) -> dict:
-        resp = self.client.beta.messages.create(
+        try:
+            resp = self._create(content, schema, max_tokens)
+        except TypeError as e:
+            if "authentication" in str(e).lower():
+                raise SystemExit("No Claude credentials: run `ant auth login` or set ANTHROPIC_API_KEY "
+                                 "(in .env when using Docker).") from e
+            raise
+        return self._parse(resp)
+
+    def _create(self, content: list, schema: dict, max_tokens: int):
+        return self.client.beta.messages.create(
             model=self.model,
             max_tokens=max_tokens,
             betas=[FALLBACK_BETA],
@@ -116,6 +126,9 @@ class ScriptWriter:
                            "format": {"type": "json_schema", "schema": schema}},
             messages=[{"role": "user", "content": content}],
         )
+
+    @staticmethod
+    def _parse(resp) -> dict:
         if resp.stop_reason == "refusal":
             raise RuntimeError(f"Claude declined this request: {resp.stop_details}")
         if resp.stop_reason == "max_tokens":
