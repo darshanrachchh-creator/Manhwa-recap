@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 from pathlib import Path
 
 import anthropic
@@ -150,7 +151,7 @@ class ScriptWriter:
                 + (f"Notes from the channel owner (names, tone, terms): {notes}\n" if notes else ""))
 
     def write_chapter(self, chapter: int, panels: list[Path], novel_text: str,
-                      summary: str, recent: str, is_first: bool) -> tuple[list[dict], str]:
+                      summary: str, recent: str, is_first: bool, sync: dict | None = None) -> tuple[list[dict], str]:
         n_words = int(self.cfg.get("words_per_chapter", 1200))
         max_p = int(self.cfg.get("max_panels_per_request", 80))
         use_vision = self.cfg.get("use_vision", True)
@@ -163,20 +164,34 @@ class ScriptWriter:
                         + "\n</story_so_far>"},
                        {"type": "text", "text": "<previous_narration_tail>\n" + (tail[-3500:] or "(none)")
                         + "\n</previous_narration_tail>"}]
-            if novel_text:
-                content.append({"type": "text", "text": f"<novel_source>\n{novel_text}\n</novel_source>"})
-            if use_vision:
-                content.append({"type": "text", "text": f"Manhwa panels, part {part_i + 1} of {len(parts)} of this chapter:"})
-                for i in idxs:
-                    content.append({"type": "text", "text": f"[Panel {i + 1}]"})
-                    content.append(_image_block(panels[i]))
+            if sync:
+                # panel-by-panel: bubble text + the novel passage that this panel adapts
+                from .novelsync import panel_prompt
+                blocks = panel_prompt(sync, idxs)
+                content.append({"type": "text", "text": (
+                    f"Manhwa panels, part {part_i + 1} of {len(parts)} of this chapter. Each panel comes with "
+                    "its speech-bubble text and the novel passage it adapts, already lined up, so your lines "
+                    "match what is on screen. Use the novel for inner thoughts, lore and clearer explanations "
+                    "of exactly these events, retold in your own words: never copy its sentences.")})
+                for i, b in zip(idxs, blocks):
+                    content.append({"type": "text", "text": b})
+                    if use_vision:
+                        content.append(_image_block(panels[i]))
+            else:
+                if novel_text:
+                    content.append({"type": "text", "text": f"<novel_source>\n{novel_text}\n</novel_source>"})
+                if use_vision:
+                    content.append({"type": "text", "text": f"Manhwa panels, part {part_i + 1} of {len(parts)} of this chapter:"})
+                    for i in idxs:
+                        content.append({"type": "text", "text": f"[Panel {i + 1}]"})
+                        content.append(_image_block(panels[i]))
             words = max(120, n_words * len(idxs) // max(1, len(panels)))
             start_note = ("This is the beginning of the recap proper (the cold open is written separately), "
                           "so open by setting the scene. ") if is_first and part_i == 0 and not segments else \
                          "Continue seamlessly from the previous narration; do not recap it again. "
             content.append({"type": "text", "text": (
                 f"Write the narration for panels {idxs[0] + 1}-{idxs[-1] + 1} (about {words} words). {start_note}"
-                + ("" if use_vision else "You cannot see the panels; spread them evenly across your lines. ")
+                + ("" if use_vision or sync else "You cannot see the panels; spread them evenly across your lines. ")
                 + "Then return story_summary: the story so far updated with these events, at most 350 words, "
                   "keeping key names, powers, ranks, goals and unresolved threads. Return JSON only.")})
             data = self._call(content, CHAPTER_SCHEMA)
@@ -221,6 +236,52 @@ class ScriptWriter:
             "'F-RANK HUNTER' vs 'SS-RANK HUNTER', 'LEVEL 1' vs 'LEVEL 999'. Use empty right label if only one fits.\n"
             "- thumbnail_text: 2-4 CAPS words as a fallback headline.\nReturn JSON only.")})
         return self._call(content, META_SCHEMA, max_tokens=8000)
+
+
+class OllamaWriter(ScriptWriter):
+    """Free, local script writing with an open model served by Ollama (https://ollama.com).
+
+    claude.mode: ollama. Runs on your own PC, no API key and no per-video cost. Works best with
+    novel sync on: the model then gets each panel's bubble text and novel passage, so it does not
+    need to see the images. Set ollama_vision: true with a vision model to also send the panels.
+    """
+
+    def __init__(self, claude_cfg: dict, series: dict):
+        self.cfg = {**claude_cfg, "use_vision": bool(claude_cfg.get("ollama_vision", False)),
+                    "max_panels_per_request": int(claude_cfg.get("ollama_panels_per_request", 12))}
+        self.series = series
+        self.host = claude_cfg.get("ollama_host", os.environ.get("OLLAMA_HOST", "http://localhost:11434")).rstrip("/")
+        self.model = claude_cfg.get("ollama_model", "qwen2.5:7b")
+
+    def _call(self, content: list, schema: dict, max_tokens: int = 16000) -> dict:
+        import requests
+        text = "\n\n".join(b["text"] for b in content if b["type"] == "text")
+        images = [b["source"]["data"] for b in content if b["type"] == "image"] if self.cfg["use_vision"] else []
+        msg = {"role": "user", "content": text + "\n\nAnswer with JSON matching this schema: "
+               + json.dumps(schema)}
+        if images:
+            msg["images"] = images
+        for attempt in range(3):
+            try:
+                r = requests.post(f"{self.host}/api/chat", timeout=1800, json={
+                    "model": self.model, "stream": False, "format": schema,
+                    "options": {"num_ctx": int(self.cfg.get("ollama_context", 16384)), "temperature": 0.7,
+                                "num_predict": max_tokens},
+                    "messages": [{"role": "system", "content": SYSTEM}, msg]})
+            except requests.ConnectionError as e:
+                raise SystemExit(f"Ollama is not running at {self.host}. Install it from ollama.com, then: "
+                                 f"ollama pull {self.model}") from e
+            if r.status_code == 404:
+                raise SystemExit(f"Ollama has no model '{self.model}'. Run: ollama pull {self.model}")
+            r.raise_for_status()
+            out = r.json()
+            print(f"    ollama {self.model}: in={out.get('prompt_eval_count')} out={out.get('eval_count')}", flush=True)
+            try:
+                return json.loads(out["message"]["content"])
+            except (KeyError, json.JSONDecodeError):
+                if attempt == 2:
+                    raise RuntimeError("Ollama did not return valid JSON three times in a row")
+        raise RuntimeError("unreachable")
 
 
 def _fill_missing_panels(segments: list[dict], n_panels: int) -> None:

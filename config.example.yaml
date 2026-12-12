@@ -9,8 +9,14 @@ workspace: workspace
 style: channel
 
 claude:
-  mode: api                      # api: ANTHROPIC_API_KEY writes scripts | session: a Claude session (your Claude plan,
-                                 #   no API key) writes them, see "Free script writing" in the README
+  mode: api                      # who writes the narration:
+                                 #   api     Claude API (ANTHROPIC_API_KEY), best quality, paid per video
+                                 #   session a Claude session on your Claude plan, see "Free script writing" in the README
+                                 #   ollama  a free open model running on your own PC (ollama.com), no key, no cost
+  novel_sync: auto               # line each panel up with the novel passage it adapts (OCR of the speech
+                                 #   bubbles + fuzzy matching). auto = on when a novel source is set (always for ollama)
+  ollama_model: qwen2.5:7b       # ollama: qwen2.5:14b writes better if your PC has ~16 GB RAM
+  ollama_host: http://localhost:11434
   model: claude-opus-5-5         # claude-sonnet-5-5 costs about half
   effort: medium
   use_vision: true               # Claude looks at every panel (best panel/narration sync)

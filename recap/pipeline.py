@@ -96,8 +96,33 @@ def build_description(series: dict, plan: dict, meta: dict, ycfg: dict) -> str:
                       last=plan["manhwa_chapters"][-1], tags=tags, hashtags=hashtags).strip()
 
 
+def chapter_syncs(cfg, paths, plan, panels) -> dict:
+    """Panel <-> novel alignment per manhwa chapter (novelsync). {} when switched off."""
+    ccfg = cfg.get("claude", {})
+    mode = ccfg.get("mode", "api")
+    want = ccfg.get("novel_sync", "auto")
+    has_novel = bool(plan.get("novel_chapters"))
+    if want is False or (want == "auto" and not has_novel and mode != "ollama"):
+        return {}
+    from . import novelsync
+    slices = novel_slices(plan) if has_novel else {}
+    out = {}
+    for ch in plan["manhwa_chapters"]:
+        novel = "\n\n".join(paths.novel_chapter(n).read_text(encoding="utf-8") for n in slices.get(ch, []))
+        d = paths.panels / f"ch_{ch:04d}"
+        _log(f"  novel sync ch {ch}: reading speech bubbles" + (" and lining up the novel" if novel else ""))
+        out[ch] = novelsync.sync_chapter(panels[ch], novel, d)
+        if novel:
+            _log(f"    {out[ch]['anchors']}/{len(panels[ch])} panels matched to the novel by their bubbles")
+    return out
+
+
 class ScriptNeeded(SystemExit):
     """claude.mode: session — the script is written by a Claude session, not the API."""
+
+
+def paths_of(cfg, series):
+    return series_paths(cfg, series)
 
 
 def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
@@ -123,9 +148,21 @@ def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
                          "segments": [{"chapter": plan["manhwa_chapters"][0], "narration": "...", "panels": [1, 2]}]},
                         indent=2), "```", "",
              "`panels` numbers are 1-based within that chapter.", "", "## Panels", ""]
+    syncs = chapter_syncs(cfg, paths_of(cfg, series), plan, panels)
+    if syncs:
+        lines += ["Each panel lists its speech-bubble text and, when the novel is available, the novel passage",
+                  "it adapts (already lined up). Use the novel for inner thoughts and explanations of exactly",
+                  "these events, in your own words: never copy its sentences.", ""]
     for ch in plan["manhwa_chapters"]:
         lines.append(f"### Chapter {ch} ({len(panels[ch])} panels)")
-        lines += [f"{i}. {pp.resolve()}" for i, pp in enumerate(panels[ch], 1)]
+        for i, pp in enumerate(panels[ch], 1):
+            lines.append(f"{i}. {pp.resolve()}")
+            if ch in syncs:
+                sp = syncs[ch]["panels"][i - 1]
+                if sp["ocr"]:
+                    lines.append(f"   bubbles: {sp['ocr']}")
+                if sp["novel"]:
+                    lines.append(f"   novel: {sp['novel']}")
         lines.append("")
     cmd = f"python -m recap make --series {series['slug']} --episode {plan['episode']}"
     lines += ["## When script.json is saved", "", f"    {cmd}", ""]
@@ -176,7 +213,15 @@ def write_script(cfg, series, paths, plan, panels, ep_dir: Path, dry_run: bool) 
     prog = json.loads(partial_file.read_text()) if partial_file.exists() else {"segments": [], "summary": ""}
     segments, summary = prog["segments"], prog["summary"]
     done = {s["chapter"] for s in segments}
-    writer = None if dry_run else ScriptWriter(cfg.get("claude", {}), series)
+    ccfg = cfg.get("claude", {})
+    if dry_run:
+        writer = None
+    elif ccfg.get("mode", "api") == "ollama":
+        from .scriptwriter import OllamaWriter
+        writer = OllamaWriter(ccfg, series)
+    else:
+        writer = ScriptWriter(ccfg, series)
+    syncs = {} if dry_run else chapter_syncs(cfg, paths, plan, panels)
 
     for i, ch in enumerate(plan["manhwa_chapters"]):
         if ch in done:
@@ -188,7 +233,8 @@ def write_script(cfg, series, paths, plan, panels, ep_dir: Path, dry_run: bool) 
             novel = "\n\n".join(f"=== Novel chapter {n} ===\n{paths.novel_chapter(n).read_text(encoding='utf-8')}"
                                 for n in slices[ch])
             recent = " ".join(s["narration"] for s in segments[-12:])
-            segs, summary = writer.write_chapter(ch, panels[ch], novel, summary, recent, is_first=not segments)
+            segs, summary = writer.write_chapter(ch, panels[ch], novel, summary, recent, is_first=not segments,
+                                                 sync=syncs.get(ch))
         segments += segs
         partial_file.write_text(json.dumps({"segments": segments, "summary": summary}, indent=1, ensure_ascii=False))
 

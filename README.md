@@ -166,6 +166,28 @@ Worker API (all calls need `Authorization: Bearer $WORKER_TOKEN`):
 | `GET /series` | progress and uploaded links per series |
 | `GET /health` | liveness |
 
+## Novel sync: panels and novel lined up
+
+When a series has a novel source, every manhwa chapter is lined up with the novel before the script
+is written. The speech bubbles are read with OCR (offline, free), found in the novel by fuzzy
+matching, and the best in-order path through the novel is kept. Panels with no text are placed
+between their neighbours. The writer then gets, for every panel, its bubble text and the exact
+novel passage it adapts, so the narration matches what is on screen and can add the inner thoughts
+and explanations the webtoon leaves out. Results are cached in `panels/ch_NNNN/novel_sync.json`.
+
+The narration always retells the novel in its own words. Reading the novel out word for word would
+republish the author's text: that brings copyright strikes and is the "reused content" YouTube
+demonetises. Use a novel you have access to legitimately, for example `source: local` with your
+own copies in `workspace/<slug>/raw/novel/ch_0001.txt`.
+
+Script writers, by cost:
+
+| `claude.mode` | Cost | Quality | Notes |
+|---|---|---|---|
+| `ollama` | free | good with novel sync | open model on your PC: install ollama.com, `ollama pull qwen2.5:7b` |
+| `session` | your Claude plan | very good | a Claude session follows `SCRIPT_BRIEF.md` (see below) |
+| `api` | paid per video | best | `ANTHROPIC_API_KEY` |
+
 ## SEO and Shorts
 
 Every episode's `metadata.json` (what gets uploaded) has the series name added to the title when it
