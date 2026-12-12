@@ -21,6 +21,11 @@ def main() -> None:
     p = sub.add_parser("run", help="make the next episode and upload it (use this from cron)")
     p.add_argument("--series", help="default: every series in config")
     sub.add_parser("auth-youtube", help="one-time browser login to your YouTube channel")
+    p = sub.add_parser("import", help="bring in chapters you have: folders of images, PDF, CBZ/ZIP or EPUB")
+    p.add_argument("--series", required=True)
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--start", type=int, help="number the chapters from here instead of from their names")
+    p.add_argument("--overwrite", action="store_true")
     p = sub.add_parser("add", help="add a WEBTOON series by name or link, e.g. recap add \"doom breaker\"")
     p.add_argument("series_name_or_link")
     p.add_argument("--slug")
@@ -43,6 +48,18 @@ def main() -> None:
         print("Authorized for channel:", ch["items"][0]["snippet"]["title"] if ch.get("items") else "(none)")
         return
 
+    if a.cmd == "import":
+        from pathlib import Path
+
+        from .importer import import_chapters
+        series = get_series(cfg, a.series)
+        dest = series_paths(cfg, series).raw_manhwa
+        done = import_chapters([Path(x) for x in a.paths], dest, a.start, a.overwrite)
+        for n, name, pages in done:
+            print(f"  chapter {n:>4}: {pages:>3} pages  <- {name}")
+        if (series.get("manhwa") or {}).get("source") != "local":
+            print(f"note: set manhwa.source: local for {series['slug']} in {a.config} to use these")
+        return
     from .pipeline import ScriptNeeded, make_episode, upload_pending
     if a.cmd == "make":
         try:

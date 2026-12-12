@@ -94,6 +94,10 @@ What keeps every series accurate and in sync, whatever its art style or writer:
 | Canon check | `api`/`ollama`: a second pass compares every line with its panels and bubbles and rewrites anything invented or told too early. `session`: the brief ends with the same checklist |
 | Suspense | Reveals land on the panel that shows them; chapters end on their cliffhangers |
 
+Chapters you already have (folders of images, PDF, CBZ/ZIP or EPUB, one chapter each) come in with
+`python -m recap import --series <slug> "path/to/downloads"`, numbered from their names
+("Chapter 12", "ep_012") with pages in natural order; set `manhwa.source: local` for that series.
+
 `writer_notes` in the series entry fixes name spellings and terms; `tts.pronunciations` fixes how
 the voice says them.
 
