@@ -18,7 +18,7 @@ from . import render, tts
 
 def _pick_runs(lines: list[dict], n: int, lo: float = 35, hi: float = 55) -> list[list[int]]:
     """n runs of consecutive story lines lasting lo-hi seconds, spread over the episode."""
-    body = list(range(1, len(lines)))
+    body = [i for i, ln in enumerate(lines) if not ln.get("hook")]
     if not body or n <= 0:
         return []
     runs, starts = [], [body[int(len(body) * (k + 0.5) / (n + 1))] for k in range(n)]
@@ -62,13 +62,14 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
     out_dir = ep_dir / "shorts"
     out_dir.mkdir(exist_ok=True)
     runs = []
-    if lines and lines[0]["duration"] <= 59:
-        runs.append([0])
+    hook = [i for i, ln in enumerate(lines) if ln.get("hook")] or [0]   # the cold open line(s)
+    if lines and sum(lines[i]["duration"] for i in hook) <= 59:
+        runs.append(hook)
     want = int(scfg.get("per_episode", 3)) - len(runs)
     picked = []   # scenes chosen by the script writer: meta.shorts = [{"title", "segment"}] (0-based segment)
     for sh in (meta.get("shorts") or [])[:want]:
-        start = int(sh.get("segment", -1)) + 1          # lines[0] is the cold open
-        if 1 <= start < len(lines):
+        start = int(sh.get("segment", -1)) + len(hook)  # story lines follow the cold open
+        if len(hook) <= start < len(lines):
             picked.append((_run_from(lines, start), sh.get("title", "")))
     runs += [r for r, _ in picked] + _pick_runs(lines, want - len(picked))
     chosen_titles = {tuple(r): t for r, t in picked}
@@ -80,7 +81,7 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
         if not video.exists():
             d.mkdir(exist_ok=True)
             sub = [dict(lines[i]) for i in run]
-            if run == [0]:   # cold open montage: fewer, longer shots read better vertically
+            if run == [0] and len(sub[0]["panels"]) > 8:   # old-style cold open montage: fewer, longer shots read better vertically
                 sub[0]["panels"] = sub[0]["panels"][:8]
             tts.concat_wavs([wavs[i] for i in run], d / "narration.flac")
             shots = render.build_timeline(sub, vcfg["min_seconds_per_panel"], pause)
@@ -90,7 +91,7 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
             shutil.rmtree(d / "clips", ignore_errors=True)
         first = lines[run[0]]["text"].split(". ")[0].strip().rstrip(".")
         given = list(meta.get("shorts_titles") or [])
-        if run == [0] and given and given[0]:
+        if run == hook and given and given[0]:
             first = given[0]                              # hook title
         elif chosen_titles.get(tuple(run)):
             first = chosen_titles[tuple(run)]             # title written for this exact scene
@@ -99,7 +100,7 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
                 "description": f"{name} manhwa recap. Full story on the channel: {meta.get('title', '')}\n\n"
                                f"#manhwa #manhwarecap #webtoon #shorts",
                 "tags": [name, f"{name} recap", "manhwa", "manhwa recap", "shorts"],
-                "kind": "hook" if run == [0] else "moment"}
+                "kind": "hook" if run == hook else "moment"}
         (d / "metadata.json").write_text(json.dumps(info, indent=2, ensure_ascii=False))
         made.append(video)
     return made

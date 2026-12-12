@@ -23,21 +23,19 @@ def _even(x: float) -> int:
 
 # ---------------------------------------------------------------- timeline
 def build_timeline(lines: list[dict], min_sec: float, pause: float) -> list[dict]:
-    """lines: [{'duration': s, 'panels': [Path,...]}] -> [{'panel': Path, 'dur': s}]"""
+    """lines: [{'duration': s, 'panels': [Path,...]}] -> [{'panel': Path, 'dur': s}]
+
+    Every panel a line names is shown while that line is spoken, in order, and none is ever
+    dropped: the script decides what is on screen, the renderer only times it. A line's time is
+    split evenly (or by optional per-panel 'weights'), so keep lines to one or two panels: one
+    beat per panel is what makes the picture match the words."""
     shots = []
     for ln in lines:
         d = ln["duration"]
         panels = ln["panels"] or ([shots[-1]["panel"]] if shots else [])
         if not panels:
             continue
-        k = max(1, min(len(panels), int(d // min_sec)))
-        if k < len(panels):  # too many panels for this line: keep an even spread
-            step = len(panels) / k
-            panels = [panels[int(i * step)] for i in range(k)]
-        weights = []
-        for p in panels:
-            w, h = Image.open(p).size
-            weights.append(min(3.0, max(0.8, h / w)))
+        weights = ln.get("weights") or [1.0] * len(panels)
         tot = sum(weights)
         for p, wt in zip(panels, weights):
             shots.append({"panel": p, "dur": d * wt / tot})

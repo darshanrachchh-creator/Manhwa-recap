@@ -102,7 +102,8 @@ def chapter_syncs(cfg, paths, plan, panels) -> dict:
     mode = ccfg.get("mode", "api")
     want = ccfg.get("novel_sync", "auto")
     has_novel = bool(plan.get("novel_chapters"))
-    if want is False or (want == "auto" and not has_novel and mode != "ollama"):
+    # bubble text helps the writers that read the brief or have no vision
+    if want is False or (want == "auto" and not has_novel and mode not in ("ollama", "session")):
         return {}
     from . import novelsync
     slices = novel_slices(plan) if has_novel else {}
@@ -135,9 +136,16 @@ def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
              "## Style", "", SYSTEM.strip(), "",
              "## Length", "",
              f"About {wpc} words per chapter. Every panel should appear in some segment's `panels`, in story order.",
-             "Each segment is 1-3 sentences that play over 1-3 panels.", "",
+             "Each segment is 1-2 sentences about ONE panel (two only for a reaction or sound-effect panel",
+             "of the same moment). That panel is on screen while the line is read: describe only what it shows.", "",
              "## script.json format", "", "```json",
-             json.dumps({"meta": {"hook": "cold open, 120-160 words, ends with: To understand all this, let's go back to the beginning.",
+             json.dumps({"meta": {"hook_beats": [
+                                      {"chapter": plan["manhwa_chapters"][0], "panels": [5],
+                                       "narration": "a cold open teaser beat about what this panel shows"},
+                                      {"chapter": plan["manhwa_chapters"][0], "panels": [40],
+                                       "narration": "8-14 beats, 120-170 words in all, raising questions, no spoilers "
+                                                    "past the setup. The last ends with: To understand all this, "
+                                                    "let's go back to the beginning."}],
                                   "title": "[underdog] CAPS keywords ..., under 60 characters, the series name is appended for search",
                                   "shorts_titles": ["Shorts title for the cold open, under 60 characters"],
                                   "shorts": [{"title": "title for a 35-55 s scene, under 60 characters",
@@ -176,6 +184,8 @@ def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
 def check_script(script: dict, panels: dict) -> dict:
     """Validate a hand- or session-written script and repair what is safe to repair."""
     meta = script.get("meta") or {}
+    if meta.get("hook_beats") and not meta.get("hook"):
+        meta["hook"] = " ".join(b.get("narration", "") for b in meta["hook_beats"])
     for k in ("hook", "title", "thumbnail_chapter", "thumbnail_panel"):
         if k not in meta:
             raise SystemExit(f"script.json: meta.{k} is missing")
@@ -292,7 +302,16 @@ def make_episode(cfg: dict, series: dict, dry_run: bool = False, episode: int | 
     # cold open plays over a fast montage of striking panels from across the whole run
     allp = [p for ch in plan["manhwa_chapters"] for p in panels[ch]]
     montage = [thumb_panel] + allp[len(allp) // 12::max(1, len(allp) // 12)][:11]
-    lines = [{"text": meta["hook"], "panels": montage}]
+    # a hook written as beats (each sentence with the panel it describes) stays in sync;
+    # an old-style single hook string plays over the montage
+    beats = [b for b in (meta.get("hook_beats") or [])
+             if b.get("chapter") in panels and b.get("panels")
+             and all(1 <= p <= len(panels[b["chapter"]]) for p in b["panels"])]
+    if beats:
+        lines = [{"text": b["narration"], "hook": True,
+                  "panels": [panels[b["chapter"]][p - 1] for p in b["panels"]]} for b in beats]
+    else:
+        lines = [{"text": meta["hook"], "hook": True, "panels": montage}]
     for s in script["segments"]:
         lines.append({"text": s["narration"], "chapter": s["chapter"],
                       "panels": [panels[s["chapter"]][p - 1] for p in s["panels"]]})

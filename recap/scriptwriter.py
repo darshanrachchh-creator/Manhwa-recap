@@ -49,10 +49,25 @@ Voice and style:
   sentences from the novel.
 - TTS-safe: no symbols, no abbreviations except MC, numbers as words when short ("ten thousand").
 
-Panel matching:
-- Each narration line lists the panel numbers on screen while it is read, in story order, 1-3 panels
-  per line, ascending across the chapter. Use almost every panel; skip only blank, credit, ad or
-  duplicate panels. Lines are 1-3 sentences."""
+Step by step, with suspense (this is what keeps people watching):
+- Walk through the chapter panel by panel, in order. Say what THIS panel shows while it is on screen:
+  never describe something before its panel appears, never sum up a scene ahead of time, never
+  reveal who someone is, what a power does or how a fight ends before the panels reveal it.
+- Withhold, then reveal. Set up a question ("Someone is standing at the door.") and let the next
+  panel answer it ("It's the loan shark."). Let the viewer feel the protagonist's confusion first
+  and the explanation second.
+- Plant tension: what the hero does not know yet, the clock that is ticking, the threat that is
+  coming. Short lines on the big reveal panels ("Then the door opens.", "He's not alone.").
+- End every chapter on its cliffhanger as an open question or a beat of dread, and start the next
+  chapter by picking it straight back up. Never end a chapter on a summary.
+- Commentary may wonder and predict ("Why would a duke's son be here?"), never spoil.
+
+Panel matching (the picture must match the words):
+- One segment per story beat, normally ONE panel per segment, 1-2 sentences about exactly that
+  panel. Use two panels in one segment only when the second continues the same moment (a reaction
+  close-up, a sound effect) and the line still fits both. Never more than two.
+- Panel numbers ascend through the chapter. Every panel appears once, except blank, credit and ad
+  panels, which you skip."""
 
 CHAPTER_SCHEMA = {
     "type": "object",
@@ -78,7 +93,13 @@ CHAPTER_SCHEMA = {
 META_SCHEMA = {
     "type": "object",
     "properties": {
-        "hook": {"type": "string"},
+        "hook_beats": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"chapter": {"type": "integer"},
+                           "panels": {"type": "array", "items": {"type": "integer"}},
+                           "narration": {"type": "string"}},
+            "required": ["chapter", "panels", "narration"],
+            "additionalProperties": False}},
         "title": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "thumbnail_chapter": {"type": "integer"},
@@ -88,7 +109,7 @@ META_SCHEMA = {
         "thumbnail_text": {"type": "string"},
         "shorts_titles": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["hook", "title", "tags", "thumbnail_chapter", "thumbnail_panel",
+    "required": ["hook_beats", "title", "tags", "thumbnail_chapter", "thumbnail_panel",
                  "thumbnail_label_left", "thumbnail_label_right", "thumbnail_text", "shorts_titles"],
     "additionalProperties": False,
 }
@@ -212,17 +233,18 @@ class ScriptWriter:
             f"<whole_story_summary>\n{summary}\n</whole_story_summary>\n\n"
             f"<opening_narration>\n{opening}\n</opening_narration>")}]
         if self.cfg.get("use_vision", True):
-            content.append({"type": "text", "text": "Thumbnail candidate panels:"})
+            content.append({"type": "text", "text": "Candidate panels (for the thumbnail and the cold open beats):"})
             for ch, p, path in thumb_candidates:
                 content.append({"type": "text", "text": f"[Chapter {ch} Panel {p}]"})
                 content.append(_image_block(path, 512))
         content.append({"type": "text", "text": (
             "Write the packaging for this video:\n"
-            "- hook: a 120-170 word cold open about the PREMISE, read before the recap. Open on the hero's "
-            "lowest point in one blunt line (like 'This guy is a broke, washed up loser.'), then the twist "
-            "that changes everything and the edge only he has, escalating to how nobody can explain what he "
-            "becomes. Do not spoil the ending. End with exactly: 'To understand all this, let's go back to "
-            "the beginning.'\n"
+            "- hook_beats: the cold open, 120-170 words in 8-14 beats read before the recap. Each beat is "
+            "1-2 sentences plus the 1-2 candidate panels (chapter, panel) that show what it says. It is a "
+            "teaser, not a summary: open on the hero's lowest point in one blunt line, then the twist and the "
+            "edge only he has, then raise questions instead of answering them (who is coming for him, what "
+            "he is about to try). Reveal nothing past the first chapter's setup. The last beat ends with "
+            "exactly: 'To understand all this, let's go back to the beginning.'\n"
             "- title: 45-65 characters before ' - Manhwa Recap' (the series name is added after it for "
             "search, and YouTube cuts titles at about 70 characters), formula '[underdog setup], [twist/power] and [payoff]!' with 2-4 "
             "key words in CAPS and ending with ' - Manhwa Recap'. Examples of the style: 'He Was BETRAYED But "
@@ -235,7 +257,9 @@ class ScriptWriter:
             "- thumbnail_label_left / thumbnail_label_right: 1-3 word CAPS labels with arrows, e.g. "
             "'F-RANK HUNTER' vs 'SS-RANK HUNTER', 'LEVEL 1' vs 'LEVEL 999'. Use empty right label if only one fits.\n"
             "- thumbnail_text: 2-4 CAPS words as a fallback headline.\nReturn JSON only.")})
-        return self._call(content, META_SCHEMA, max_tokens=8000)
+        meta = self._call(content, META_SCHEMA, max_tokens=8000)
+        meta["hook"] = " ".join(b["narration"] for b in meta.get("hook_beats", []))
+        return meta
 
 
 class OllamaWriter(ScriptWriter):

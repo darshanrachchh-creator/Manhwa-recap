@@ -23,8 +23,8 @@ Modelled on the format of the big long-form recap channels (studied from a top c
 | | |
 |---|---|
 | Length | One video recaps a long run of chapters: 50–100 chapters gives 2–8 hours |
-| Opening | 45–60 s cold open about the premise over a montage of panels, ending "To understand all this, let's go back to the beginning." |
-| Narration | Fast (~200 wpm), dense, present tense, nearly every panel narrated (~1,200 words per chapter), dialogue as reported speech, power-system logic explained |
+| Opening | 45–60 s teaser cold open, each line over the panel it describes, raising questions without spoiling, ending "To understand all this, let's go back to the beginning." |
+| Narration | Fast, present tense, step by step: one line per panel, read while that panel is on screen (~1,300 words per chapter). Reveals land on the panel that shows them, never earlier; each chapter ends on its cliffhanger |
 | Visuals | 1080p30, the panel at full height (tall panels scroll, others slowly pan) over a heavily blurred, stretched copy of itself; no on-screen text; quiet music bed |
 | Title | `[underdog setup], [twist] and [payoff]!` with CAPS power words, ending `- Manhwa Recap` |
 | Thumbnail | Striking character panel, saturated, big yellow CAPS labels with black outline and arrows (`F-RANK HUNTER` → ← `SS-RANK HUNTER`) |
