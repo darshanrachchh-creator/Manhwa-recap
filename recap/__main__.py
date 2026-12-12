@@ -87,8 +87,7 @@ def add_series(a) -> None:
           f"on the WEBTOON website\n  {info['list_url']}")
     if info["status"] == "completed" and info["chapters"] < 30:
         print("  note: completed series often keep only their first episodes on the website; the rest "
-              "are app-only. Add later chapters as your own files (manhwa.source: local) or pick a "
-              "series with more free chapters.")
+              "are app-only, and those are not downloaded. Pick a series with more free chapters.")
     path = Path(a.config)
     if a.print or not path.exists():
         print(block)

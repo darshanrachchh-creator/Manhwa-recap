@@ -81,7 +81,7 @@ python -m recap make --series doom-breaker    # first episode
 `add` finds the series on the official WEBTOON site, reads its whole episode list, and writes the
 config entry. It also tells you how many chapters can be read on the website: completed series often
 keep only their first episodes there (the rest are app-only), so check before you build a channel on
-one. Chapters are mapped to real episodes, so prologues, notices and hiatus posts never shift the
+one (app-only and paid chapters are never downloaded). Chapters are mapped to real episodes, so prologues, notices and hiatus posts never shift the
 numbering. Ongoing series wait for `min_chapters_per_episode` new chapters before the next video.
 
 What keeps every series accurate and in sync, whatever its art style or writer:
@@ -119,7 +119,7 @@ Working example (official WEBTOON, tested):
       headers: {Referer: "https://www.webtoons.com/"}
 ```
 
-`source: local` instead of `web` reads your own files: `workspace/<slug>/raw/manhwa/ch_0001/*.jpg`
+`source: local` instead of `web` reads image files you have the rights to use (your own work, or a series whose creator gave you permission): `workspace/<slug>/raw/manhwa/ch_0001/*.jpg`
 and `workspace/<slug>/raw/novel/ch_0001.txt`.
 
 Music: with `assets/music/` empty, a royalty-free ambient bed (2-minute seamless loop, `music_mood:

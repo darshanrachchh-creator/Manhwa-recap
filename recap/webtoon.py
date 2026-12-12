@@ -145,8 +145,8 @@ def chapter_url(eps: list[dict], n: int) -> str:
 class ChapterNotAvailable(SystemExit):
     def __init__(self, n: int, have: int):
         super().__init__(f"Chapter {n} is not readable on the WEBTOON website (it has chapters 1-{have}). "
-                         f"Newer or app-only chapters can be added as your own files with "
-                         f"manhwa.source: local.")
+                         f"App-only or paid chapters are not downloaded: pick a series with its chapters free "
+                         f"on the website (python -m recap add shows the count).")
         self.n, self.have = n, have
 
 
