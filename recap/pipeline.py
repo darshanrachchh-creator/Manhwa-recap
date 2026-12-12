@@ -6,6 +6,7 @@ output already exists, so a crashed run can simply be started again.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -29,6 +30,15 @@ def plan_episode(paths, series: dict, state: dict, episode: int | None = None) -
         return json.loads(plan_file.read_text())
     m0, n0 = state["next_manhwa_chapter"], state["next_novel_chapter"]
     mk = int(series.get("manhwa_chapters_per_episode", 8))
+    have = available_chapters(paths, series)
+    if have is not None:
+        if have < m0:
+            raise SystemExit(f"[{series['slug']}] no new chapters yet: the source has 1-{have}, "
+                             f"the next episode starts at {m0}")
+        min_k = int(series.get("min_chapters_per_episode", 1))
+        if have - m0 + 1 < min(mk, min_k):
+            raise SystemExit(f"[{series['slug']}] waiting for more chapters ({have - m0 + 1} new)")
+        mk = min(mk, have - m0 + 1)     # an ongoing series: recap what is out so far
     nk = int(series.get("novel_chapters_per_episode", 0))
     has_novel = (series.get("novel") or {}).get("source", "none") != "none"
     plan = {"episode": ep,
@@ -39,13 +49,39 @@ def plan_episode(paths, series: dict, state: dict, episode: int | None = None) -
     return plan
 
 
+def _webtoon_episodes(paths, mcfg: dict) -> list[dict]:
+    from . import webtoon
+    return webtoon.cached_episode_list(mcfg["list_url"], paths.base / "webtoon_episodes.json")
+
+
+def available_chapters(paths, series: dict) -> int | None:
+    """How many chapters the source has right now (None when unknown, e.g. a URL template)."""
+    mcfg = series.get("manhwa") or {}
+    src = mcfg.get("source", "web")
+    if src == "webtoon":
+        return max((e["chapter"] or 0) for e in _webtoon_episodes(paths, mcfg)) if mcfg.get("list_url") else None
+    if src == "local" and paths.raw_manhwa.exists():
+        nums = [int(d.name[3:]) for d in paths.raw_manhwa.glob("ch_*") if d.name[3:].isdigit()]
+        n = 0
+        while n + 1 in nums:                       # contiguous from chapter 1
+            n += 1
+        return n
+    return None
+
+
 def fetch_sources(paths, series: dict, plan: dict) -> None:
     mcfg = series.get("manhwa") or {}
     for n in plan["manhwa_chapters"]:
         d = paths.manhwa_chapter(n)
-        if mcfg.get("source", "web") == "web":
+        src = mcfg.get("source", "web")
+        if src in ("web", "webtoon"):
             _log(f"  download manhwa ch {n}")
-            count = scraper.download_manhwa_chapter(n, mcfg, d)
+            if src == "webtoon":
+                from . import webtoon
+                url = webtoon.chapter_url(_webtoon_episodes(paths, mcfg), n)
+                count = scraper.download_manhwa_chapter(n, {**mcfg, "chapter_url": url}, d)
+            else:
+                count = scraper.download_manhwa_chapter(n, mcfg, d)
             _log(f"    {count} images")
         elif not d.exists():
             raise SystemExit(f"Missing local manhwa images: {d}")
@@ -99,11 +135,11 @@ def build_description(series: dict, plan: dict, meta: dict, ycfg: dict) -> str:
 def chapter_syncs(cfg, paths, plan, panels) -> dict:
     """Panel <-> novel alignment per manhwa chapter (novelsync). {} when switched off."""
     ccfg = cfg.get("claude", {})
-    mode = ccfg.get("mode", "api")
     want = ccfg.get("novel_sync", "auto")
     has_novel = bool(plan.get("novel_chapters"))
-    # bubble text helps the writers that read the brief or have no vision
-    if want is False or (want == "auto" and not has_novel and mode not in ("ollama", "session")):
+    # speech-bubble text goes to every writer (and the canon check): it is the dialogue verbatim,
+    # so names and who-said-what come out right. novel_sync: false switches it off.
+    if want is False:
         return {}
     from . import novelsync
     slices = novel_slices(plan) if has_novel else {}
@@ -116,6 +152,36 @@ def chapter_syncs(cfg, paths, plan, panels) -> dict:
         if novel:
             _log(f"    {out[ch]['anchors']}/{len(panels[ch])} panels matched to the novel by their bubbles")
     return out
+
+
+_SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'])")
+
+
+def beats_of(text: str, panel_nums: list[int], max_panels: int = 2) -> list[tuple[str, list[int]]]:
+    """Keep the picture on the words whoever wrote the script: a line that spans more than
+    max_panels panels is split into its sentences, and the sentences and panels are dealt out
+    in order (each sentence over its own share of the panels)."""
+    if len(panel_nums) <= max_panels:
+        return [(text, panel_nums)]
+    sents = [x for x in _SENT.split(text.strip()) if x]
+    k = min(len(sents), len(panel_nums))
+    if k <= 1:
+        return [(text, panel_nums)]
+    # sentences into k groups balanced by length, panels into k equal runs
+    total = sum(len(x) for x in sents)
+    groups, cur, acc = [], [], 0
+    for i, x in enumerate(sents):
+        cur.append(x)
+        acc += len(x)
+        left_groups = k - len(groups) - 1
+        if left_groups and (acc >= total * (len(groups) + 1) / k or len(sents) - i - 1 == left_groups):
+            groups.append(" ".join(cur))
+            cur = []
+    groups.append(" ".join(cur))
+    groups = [g for g in groups if g]
+    k = len(groups)
+    runs = [panel_nums[round(i * len(panel_nums) / k):round((i + 1) * len(panel_nums) / k)] for i in range(k)]
+    return list(zip(groups, runs))
 
 
 class ScriptNeeded(SystemExit):
@@ -175,7 +241,14 @@ def write_brief(cfg, series, plan, panels, ep_dir: Path) -> Path:
                     lines.append(f"   novel: {sp['novel']}")
         lines.append("")
     cmd = f"python -m recap make --series {series['slug']} --episode {plan['episode']}"
-    lines += ["## When script.json is saved", "", f"    {cmd}", ""]
+    lines += ["## Before saving: canon check", "",
+              "Re-read every line next to its panel and fix any line that:",
+              "- states something the panels, their bubbles, earlier chapters or the novel do not show",
+              "  (an invented event, time, place, motive, name, number, or who said or did what);",
+              "- reveals something before the panel that shows it;",
+              "- misspells a name, skill or term (copy them from the bubbles);",
+              "- covers more than two panels (split it; one beat per panel keeps the picture on the words).",
+              "", "## When script.json is saved", "", f"    {cmd}", ""]
     out = ep_dir / "SCRIPT_BRIEF.md"
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
@@ -312,9 +385,10 @@ def make_episode(cfg: dict, series: dict, dry_run: bool = False, episode: int | 
                   "panels": [panels[b["chapter"]][p - 1] for p in b["panels"]]} for b in beats]
     else:
         lines = [{"text": meta["hook"], "hook": True, "panels": montage}]
-    for s in script["segments"]:
-        lines.append({"text": s["narration"], "chapter": s["chapter"],
-                      "panels": [panels[s["chapter"]][p - 1] for p in s["panels"]]})
+    for j, s in enumerate(script["segments"]):
+        for text, ps in beats_of(s["narration"], s["panels"]):
+            lines.append({"text": text, "chapter": s["chapter"], "seg": j,
+                          "panels": [panels[s["chapter"]][p - 1] for p in ps]})
     wavs = [ep_dir / "audio" / f"line_{i:04d}.wav" for i in range(len(lines))]
     from concurrent.futures import ThreadPoolExecutor
     workers = int(tcfg.get("parallel", 4))

@@ -42,7 +42,12 @@ per-video checks, so some results may be recaps of a different manhwa.
 | Avoid at launch: Omniscient Reader, Lookism, Eleceed, Weak Hero, Viral Hit, Teenage Mercenary | 2-4.5M | huge | many 1M+ recaps by big channels | Saturated; a new channel will not rank |
 
 **Launch line-up:**
-1. **The Greatest Estate Developer** (flagship, start now: it is already set up).
+> **Update (Dec 2026):** the WEBTOON website now shows only TGED episodes 1 to 7 (the series is
+> completed and the rest are app-only), so the pipeline cannot download past chapter 7. Lead with
+> **Doom Breaker** (102 chapters free on the site, ongoing) or **Villain to Kill** (259, ongoing)
+> instead; `python -m recap add "name"` shows how many chapters any series has before you commit.
+
+1. **The Greatest Estate Developer** (only chapters 1-7 are on the website now: see the update above).
 2. **Doom Breaker** (proven million-view demand).
 3. **Villain to Kill** (large audience, weak competition).
 

@@ -68,8 +68,9 @@ def make_shorts(ep_dir: Path, lines: list[dict], wavs: list[Path], meta: dict, s
     want = int(scfg.get("per_episode", 3)) - len(runs)
     picked = []   # scenes chosen by the script writer: meta.shorts = [{"title", "segment"}] (0-based segment)
     for sh in (meta.get("shorts") or [])[:want]:
-        start = int(sh.get("segment", -1)) + len(hook)  # story lines follow the cold open
-        if len(hook) <= start < len(lines):
+        seg = int(sh.get("segment", -1))                  # first line of that script segment
+        start = next((i for i, ln in enumerate(lines) if ln.get("seg") == seg), -1)
+        if start >= 0:
             picked.append((_run_from(lines, start), sh.get("title", "")))
     runs += [r for r, _ in picked] + _pick_runs(lines, want - len(picked))
     chosen_titles = {tuple(r): t for r, t in picked}

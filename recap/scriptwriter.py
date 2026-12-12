@@ -108,6 +108,18 @@ CHAPTER_SCHEMA = {
     "additionalProperties": False,
 }
 
+CANON_SCHEMA = {
+    "type": "object",
+    "properties": {"fixes": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"line": {"type": "integer"}, "problem": {"type": "string"},
+                       "narration": {"type": "string"}},
+        "required": ["line", "problem", "narration"],
+        "additionalProperties": False}}},
+    "required": ["fixes"],
+    "additionalProperties": False,
+}
+
 META_SCHEMA = {
     "type": "object",
     "properties": {
@@ -242,7 +254,50 @@ class ScriptWriter:
                                      "panels": sorted({p for p in seg["panels"] if p in valid})})
             summary = data["story_summary"].strip() or summary
         _fill_missing_panels(segments, len(panels))
+        if self.cfg.get("canon_check", True):
+            segments = self.check_canon(chapter, panels, segments, sync)
         return segments, summary
+
+    def check_canon(self, chapter: int, panels: list[Path], segments: list[dict],
+                    sync: dict | None = None) -> list[dict]:
+        """Second pass: a fact-checker compares every line with its panels (and bubble text) and
+        rewrites only the lines that add, change or jump ahead of what the chapter shows."""
+        max_p = int(self.cfg.get("max_panels_per_request", 80))
+        use_vision = self.cfg.get("use_vision", True)
+        fixed = 0
+        for start in range(0, len(panels), max_p):
+            idxs = list(range(start, min(start + max_p, len(panels))))
+            mine = [(k, sg) for k, sg in enumerate(segments) if sg["panels"] and sg["panels"][0] - 1 in idxs]
+            if not mine:
+                continue
+            content = [{"type": "text", "text": self._header() + (
+                "You are the fact-checker of a manhwa recap channel. Viewers who read the manhwa leave angry "
+                "comments about anything made up. Below are this chapter's panels, then the narration lines, each "
+                "with the panels on screen while it is read.")}]
+            if sync:
+                from .novelsync import panel_prompt
+                blocks = panel_prompt(sync, idxs)
+            for j, i in enumerate(idxs):
+                content.append({"type": "text", "text": blocks[j] if sync else f"[Panel {i + 1}]"})
+                if use_vision:
+                    content.append(_image_block(panels[i], 640))
+            content.append({"type": "text", "text": "<lines>\n" + "\n".join(
+                f"{k}: panels {sg['panels']}: {sg['narration']}" for k, sg in mine) + "\n</lines>\n"
+                "Return fixes only for lines that (a) state something the panels, their speech bubbles, the "
+                "earlier story or the novel do not show (an invented event, time, place, motive, name or "
+                "number, or who said or did what), (b) reveal something before the panel that shows it, or "
+                "(c) misname a character, skill or term. Keep each fix the same length and style, keep the "
+                "suspense, and change only what is wrong. Opinions phrased as opinions are fine. Lines that "
+                "are fine are not returned. Return JSON only."})
+            data = self._call(content, CANON_SCHEMA, max_tokens=8000)
+            valid = {k for k, _ in mine}
+            for f in data.get("fixes", []):
+                k, text = f.get("line"), (f.get("narration") or "").strip()
+                if k in valid and text:
+                    segments[k]["narration"] = text
+                    fixed += 1
+        print(f"    canon check ch {chapter}: {fixed} line(s) corrected", flush=True)
+        return segments
 
     def write_meta(self, chapters: list[int], summary: str, opening: str,
                    thumb_candidates: list[tuple[int, int, Path]]) -> dict:

@@ -71,7 +71,33 @@ python -m recap status
 uvicorn recap.server:app --port 8000    # the API n8n talks to
 ```
 
-## Adding a series (`config.yaml`)
+## Recap any manhwa
+
+```bash
+python -m recap add "doom breaker"            # or paste any webtoons.com series/episode link
+python -m recap make --series doom-breaker    # first episode
+```
+
+`add` finds the series on the official WEBTOON site, reads its whole episode list, and writes the
+config entry. It also tells you how many chapters can be read on the website: completed series often
+keep only their first episodes there (the rest are app-only), so check before you build a channel on
+one. Chapters are mapped to real episodes, so prologues, notices and hiatus posts never shift the
+numbering. Ongoing series wait for `min_chapters_per_episode` new chapters before the next video.
+
+What keeps every series accurate and in sync, whatever its art style or writer:
+
+| Step | What it does |
+|---|---|
+| Slicing | Panels are cut at white, black or the series' own gutter colour; very tall panels are split into readable parts |
+| Speech bubbles | Every panel's dialogue is read (OCR) and given to the writer, so names and who-said-what are exact |
+| One beat per panel | The writer narrates panel by panel; any line that still covers more than two panels is split into its sentences, each over its own panel |
+| Canon check | `api`/`ollama`: a second pass compares every line with its panels and bubbles and rewrites anything invented or told too early. `session`: the brief ends with the same checklist |
+| Suspense | Reveals land on the panel that shows them; chapters end on their cliffhangers |
+
+`writer_notes` in the series entry fixes name spellings and terms; `tts.pronunciations` fixes how
+the voice says them.
+
+## Adding a series by hand (`config.yaml`)
 
 | Field | What to put |
 |---|---|

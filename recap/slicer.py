@@ -27,12 +27,46 @@ def _load(path: Path, width: int) -> np.ndarray:
     return np.asarray(im)
 
 
+_GUTTER_RGB: tuple | None = None   # the series' own gutter colour when it is not white/black
+
+
 def _uniform_rows(arr: np.ndarray) -> np.ndarray:
-    """Gutter rows: one flat colour that is near-white or near-black.
-    (Flat mid-tone rows are usually sky/background inside a panel, not a gutter.)"""
+    """Gutter rows: one flat colour that is near-white, near-black, or the gutter colour this
+    chapter uses (some series put panels on grey, cream or coloured backgrounds).
+    (Other flat mid-tone rows are usually sky/background inside a panel, not a gutter.)"""
     gray = arr.mean(axis=2)
     mean = gray.mean(axis=1)
-    return (gray.std(axis=1) < ROW_STD) & ((mean > 225) | (mean < 28))
+    flat = gray.std(axis=1) < ROW_STD
+    ok = (mean > 225) | (mean < 28)
+    if _GUTTER_RGB is not None:
+        rgb = arr.mean(axis=1)
+        ok |= np.abs(rgb - np.array(_GUTTER_RGB)).max(axis=1) < 10
+    return flat & ok
+
+
+def _gutter_colour(files: list[Path], width: int) -> tuple | None:
+    """The dominant flat row colour across the chapter, when it is neither white nor black and
+    covers a big share of all rows (a real background colour, not one panel's sky)."""
+    counts: dict[tuple, int] = {}
+    total = 0
+    for f in files[::max(1, len(files) // 12)]:
+        try:
+            arr = _load(f, width)
+        except Exception:
+            continue
+        gray = arr.mean(axis=2)
+        flat = gray.std(axis=1) < ROW_STD
+        total += len(flat)
+        for c in (arr.mean(axis=1)[flat] // 8 * 8).astype(int):
+            k = tuple(c)
+            counts[k] = counts.get(k, 0) + 1
+    if not counts or not total:
+        return None
+    best, n = max(counts.items(), key=lambda kv: kv[1])
+    lum = sum(best) / 3
+    if 28 <= lum <= 225 and n > 0.15 * total:
+        return tuple(x + 4 for x in best)
+    return None
 
 
 def _save_panel(rows: list[np.ndarray], out_dir: Path, idx: int) -> int:
@@ -69,6 +103,8 @@ def slice_chapter(src_dir: Path, out_dir: Path) -> int:
         raise RuntimeError(f"No images in {src_dir}")
     widths = [Image.open(f).width for f in files]
     width = min(TARGET_W, int(np.median(widths)))
+    global _GUTTER_RGB
+    _GUTTER_RGB = _gutter_colour(files, width)
 
     tmp = out_dir.with_suffix(".part")
     tmp.mkdir(parents=True, exist_ok=True)

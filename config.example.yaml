@@ -13,8 +13,10 @@ claude:
                                  #   api     Claude API (ANTHROPIC_API_KEY), best quality, paid per video
                                  #   session a Claude session on your Claude plan, see "Free script writing" in the README
                                  #   ollama  a free open model running on your own PC (ollama.com), no key, no cost
-  novel_sync: auto               # line each panel up with the novel passage it adapts (OCR of the speech
-                                 #   bubbles + fuzzy matching). auto = on when a novel source is set (always for ollama)
+  novel_sync: auto               # read every panel's speech bubbles (OCR) and, with a novel, line each panel up
+                                 #   with the passage it adapts. Gives writer and canon check the exact dialogue.
+  canon_check: true              # api/ollama: a second pass compares every line with its panels and rewrites
+                                 #   anything made up or told before its panel (about 1/3 more tokens)
   ollama_model: qwen2.5:7b       # ollama: qwen2.5:14b writes better if your PC has ~16 GB RAM
   ollama_host: http://localhost:11434
   model: claude-opus-5-5         # claude-sonnet-5-5 costs about half
@@ -99,6 +101,28 @@ shorts:
   first_after_hours: 3
 
 series:
+  # Easiest: `python -m recap add "series name"` (or a webtoons.com link) writes an entry like the
+  # first one below for you, with every chapter mapped to its real episode on the official site.
+  - slug: doom-breaker
+    title: "Doom Breaker"
+    aliases: []
+    playlist_id: ""
+    manhwa_chapters_per_episode: 20
+    min_chapters_per_episode: 5         # an ongoing series waits until this many new chapters are out
+    novel_chapters_per_episode: 0
+    start_manhwa_chapter: 1
+    start_novel_chapter: 1
+    manhwa:
+      source: webtoon                  # chapters from the official episode list (notices skipped)
+      list_url: "https://www.webtoons.com/en/action/doom-breaker/list?title_no=3197"
+      image_selector: "#_imageList img"
+      headers: {Referer: "https://www.webtoons.com/"}
+      delay_seconds: 1.5
+    novel:
+      source: none
+    writer_notes: ""
+
+  # Any other site or your own files: a URL template, or source: local
   - slug: my-series
     title: "My Series Title"
     aliases: []                    # other names people search for (Korean title, novel title, abbreviation)
