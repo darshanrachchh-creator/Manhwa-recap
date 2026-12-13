@@ -2,6 +2,8 @@
 
 Fully automated long-form manhwa recap channel: chapters in, finished multi-hour YouTube recap out.
 
+**Step-by-step guide to the whole workflow: [docs/WORKFLOW.md](docs/WORKFLOW.md)**
+
 ```
  n8n (schedule, monitor, notify)
    │  POST /jobs {"command":"run"}            ┌───────────────── worker (Python) ─────────────────┐
